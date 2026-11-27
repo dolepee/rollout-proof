@@ -1,0 +1,151 @@
+"""Render the verified native rehearsal as a standalone HTML report."""
+
+from html import escape
+import json
+from pathlib import Path
+
+
+def safe(value):
+    return escape(str(value))
+
+
+def order_text(order):
+    return " → ".join(part.title() for part in order.split(","))
+
+
+def events(report, event, **filters):
+    return [row for row in report["events"] if row["event"] == event and
+            all(row.get(key) == value for key, value in filters.items())]
+
+
+def decision(report, direction):
+    return events(report, "decision", direction=direction)[0]
+
+
+def result_row(workload, entry):
+    status = entry["verdict"]
+    plan = order_text(entry["plan"]) if entry["plan"] else "No verified order"
+    return (f'<tr><th scope="row">{safe(workload)} <span>{safe(entry["direction"])}</span></th>'
+            f'<td><span class="status {safe(status)}">{safe(status.title())}</span></td>'
+            f'<td>{safe(plan)}</td></tr>')
+
+
+def timeline(report, order):
+    rows = events(report, "step", direction="upgrade", order=order)
+    items = []
+    for row in rows:
+        if not row["step"]:
+            continue
+        stats = row["observed"]
+        total = stats["stored_records"]
+        read = total - stats["missing_records"]
+        indexed = total - stats["missing_index_entries"]
+        blocked = row["verdict"] == "blocked"
+        state = "blocked" if blocked else "verified"
+        items.append(
+            f'<li class="{state}"><strong>Update {safe(row["component"])}</strong>'
+            f'<span>{safe(read)}/{safe(total)} read · {safe(indexed)}/{safe(total)} indexed</span></li>')
+        if blocked:
+            break
+    return "<ol>" + "".join(items) + "</ol>"
+
+
+def pruning_rows(spooler):
+    labels = {
+        "current_record_reads": "required reads of the new record",
+        "current_record_indexed": "required index entries for the new record",
+    }
+    return "".join(
+        f'<li><strong>{safe(row["direction"].title())} {safe(order_text(row["order"]))}</strong>'
+        f'<p>The tested prefix <code>{safe(order_text(row["prefix"]))}</code> produced '
+        f'{safe(row["observed"])} of {safe(row["expected"])} '
+        f'{safe(labels.get(row["metric"], row["metric"]))}. '
+        f'Evidence comes from step {safe(row["step"])} of '
+        f'<code>{safe(order_text(row["evidence_order"]))}</code>.</p></li>'
+        for row in events(spooler, "pruned"))
+
+
+def render(reports):
+    parcel = reports["PLAN", "parcel"]
+    spooler = reports["PLAN", "spooler"]
+    replay = reports["REPLAY", "spooler"]
+    version = events(spooler, "rehearsal")[0]["release"]
+    upgrade = decision(spooler, "upgrade")
+    rollback = decision(spooler, "rollback")
+    rollback_test = events(replay, "trial", direction="rollback")[0]
+    blocked_step = next(row for row in events(replay, "step", verdict="blocked"))
+    retained = blocked_step["observed"]
+    rejected = "reader,writer,indexer"
+    orders = rollback["blocked"] + rollback["pruned"]
+    summaries = "".join(result_row(label, decision(data, direction))
+                        for label, data in (("Parcel routing", parcel), ("Log spooler", spooler))
+                        for direction in ("upgrade", "rollback"))
+    raw = "\n".join(json.dumps(row, separators=(",", ":"))
+                    for key, report in reports.items()
+                    for row in [{"rehearsal": key[0], "status": report["status"]}, *report["events"]])
+    css = Path(__file__).with_name("report.css").read_text(encoding="utf-8")
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Native QNX evidence for verified upgrade orders and a spooler rollback blocked by retained data.">
+<title>Rollout Proof · QNX rehearsal</title>
+<style>{css}</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to results</a>
+<header>
+  <div class="wrap masthead">
+    <div><p class="platform">Native QNX {safe(version)} · x86-64 QEMU</p><h1>Rollout Proof</h1></div>
+    <nav aria-label="Report sections"><a href="#comparison">Compare orders</a><a href="#replay">Replay</a></nav>
+  </div>
+</header>
+<main id="main" class="wrap">
+  <section class="hero" aria-labelledby="rollback-heading">
+    <div>
+      <p class="status blocked">Spooler rollback blocked</p>
+      <h2 id="rollback-heading">The old reader rejects a retained record.</h2>
+      <p>After the writer returned to v1, the v2 reader still read every record. At step {safe(blocked_step["step"])},
+      the v1 reader hit retained record {safe(retained["unsupported_record"])}, which was still in format {safe(retained["unsupported_format"])}.</p>
+    </div>
+    <dl class="facts">
+      <div><dt>Rollback orders ruled out</dt><dd>{safe(orders)} of {safe(orders + rollback["verified"] + rollback["inconclusive"])}</dd>
+      <p>{safe(rollback["blocked"])} observed failures · {safe(rollback["pruned"])} excluded by prefix</p></div>
+      <div><dt>Reader exit on replay</dt><dd>{safe(retained["reader_exit"])}</dd></div>
+    </dl>
+  </section>
+  <section aria-labelledby="decisions-heading">
+    <h2 id="decisions-heading">Release decisions</h2>
+    <table><thead><tr><th scope="col">Workload</th><th scope="col">Verdict</th><th scope="col">Verified order</th></tr></thead>
+    <tbody>{summaries}</tbody></table>
+  </section>
+  <section id="comparison" aria-labelledby="comparison-heading">
+    <h2 id="comparison-heading">What happens when the writer goes second?</h2>
+    <div class="comparison">
+      <article>
+        <h3><span class="status verified">Verified</span> {safe(order_text(upgrade["plan"]))}</h3>
+        {timeline(spooler, upgrade["plan"])}
+      </article>
+      <article>
+        <h3><span class="status blocked">Blocked</span> {safe(order_text(rejected))}</h3>
+        {timeline(spooler, rejected)}
+        <p>The v2 reader decoded every record. The v1 indexer failed to index the new format-2 record.</p>
+      </article>
+    </div>
+    <details>
+      <summary>Why the checker skipped {safe(upgrade["pruned"] + rollback["pruned"])} orders</summary>
+      <p>Each skipped order begins with the same component changes as a directly observed failure in a deterministic rehearsal.</p>
+      <ul>{pruning_rows(spooler)}</ul>
+    </details>
+  </section>
+  <section id="replay" aria-labelledby="replay-heading">
+    <h2 id="replay-heading">Replay the blocked rollback</h2>
+    <p>Run this in the packaged QNX guest. The replay reproduced the same rejection and returned checker exit {safe(replay["status"])}.</p>
+    <pre><code>/system/rollout-proof/bin/rollout-proof verify /system/rollout-proof/workloads/spooler.conf rollback {safe(rollback_test["order"].replace(",", " "))}</code></pre>
+    <details><summary>Inspect all native observations</summary><pre><code>{safe(raw)}</code></pre></details>
+  </section>
+</main>
+</body>
+</html>
+"""
