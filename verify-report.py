@@ -2,10 +2,16 @@
 """Check native observations and decisions from the packaged QNX rehearsal."""
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from itertools import permutations
 import json
 from pathlib import Path
+
+BASE_REHEARSALS = {("PLAN", "parcel"), ("PLAN", "spooler"), ("REPLAY", "spooler")}
+EXPANDED_REHEARSALS = BASE_REHEARSALS | {
+    ("REPLAY", "live"), ("REPLAY", "live-broken"), ("PLAN", "pipeline"), ("PLAN", "pipeline-unsafe")
+}
+PIPELINE_COMPONENTS = ("reader", "indexer", "writer", "restore", "archive", "ingest", "export", "audit")
 
 
 def require(condition, message):
@@ -13,7 +19,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def read_report(path):
+def read_report(path, require_expanded=False):
     current = None
     reports = {}
     final = False
@@ -37,8 +43,8 @@ def read_report(path):
             require(current is None and not final, "Unexpected final status marker")
             final = True
     require(final and current is None, "QNX guest did not finish the complete rehearsal")
-    require(set(reports) == {("PLAN", "parcel"), ("PLAN", "spooler"), ("REPLAY", "spooler")},
-            "Expected both native plans and the blocked rollback replay")
+    require(set(reports) == EXPANDED_REHEARSALS or (not require_expanded and set(reports) == BASE_REHEARSALS),
+            "QNX evidence is missing a required rehearsal")
     return reports
 
 
@@ -65,6 +71,27 @@ def decision(report, direction, verdict, plan, verified, blocked, pruned=0):
             == (verdict, plan, verified, blocked, 0, pruned), f"Unexpected {direction} decision: {result}")
 
 
+def verdict_from_steps(steps, order, requirements):
+    components = ["baseline", *order.split(",")]
+    require([item["step"] for item in steps] == list(range(len(components))) and
+            [item["component"] for item in steps] == components, f"Invalid step sequence for {order}")
+    decision_from_steps = "verified"
+    for item in steps:
+        observed = item["observed"]
+        missing = next((name for name in requirements if name not in observed), "")
+        failed = next((name for name in requirements if observed.get(name) != requirements[name]), "")
+        verdict = "verified"
+        if missing or (failed and item["step"] == 0):
+            verdict = "inconclusive"
+        elif failed:
+            verdict = "blocked"
+        require(item["verdict"] == verdict and item["first_failed_metric"] == (missing or failed),
+                f"Step verdict contradicts its observations for {order} step {item['step']}")
+        if decision_from_steps == "verified":
+            decision_from_steps = verdict
+    return decision_from_steps
+
+
 def verify_coverage(report, direction, orders):
     rows = [row for row in report["events"] if row.get("direction") == direction]
     results = [row for row in rows if row["event"] in ("trial", "pruned")]
@@ -76,26 +103,8 @@ def verify_coverage(report, direction, orders):
     for row in results:
         if row["event"] == "trial":
             order = row["order"]
-            components = ["baseline", *order.split(",")]
             steps = [item for item in rows if item["event"] == "step" and item["order"] == order]
-            require([item["step"] for item in steps] == list(range(len(components))) and
-                    [item["component"] for item in steps] == components,
-                    f"Invalid step sequence for {direction} {order}")
-            decision_from_steps = "verified"
-            for item in steps:
-                observed = item["observed"]
-                missing = next((name for name in requirements if name not in observed), "")
-                failed = next((name for name in requirements if observed.get(name) != requirements[name]), "")
-                verdict = "verified"
-                if missing or (failed and item["step"] == 0):
-                    verdict = "inconclusive"
-                elif failed:
-                    verdict = "blocked"
-                require(item["verdict"] == verdict and item["first_failed_metric"] == (missing or failed),
-                        f"Step verdict contradicts its observations for {direction} {order} step {item['step']}")
-                if decision_from_steps == "verified":
-                    decision_from_steps = verdict
-            require(row["verdict"] == decision_from_steps,
+            require(row["verdict"] == verdict_from_steps(steps, order, requirements),
                     f"Trial verdict contradicts its steps for {direction} {order}")
             examined[order] = row["verdict"]
             continue
@@ -176,15 +185,142 @@ def verify(reports):
     repeated = step(replay, "rollback", rollback_order, 2, "blocked", prior_format_2_records=1,
                     unsupported_record=1, unsupported_format=2, reader_exit=3)
     require(retained == repeated, "Explicit replay differed from the plan's rollback evidence")
+    if ("REPLAY", "live") in reports:
+        verify_live(reports["REPLAY", "live"], reports["REPLAY", "live-broken"])
+        verify_pipeline(reports["PLAN", "pipeline"], reports["PLAN", "pipeline-unsafe"])
+
+
+def verify_live(live, broken):
+    order = "handoff,activate,recover"
+    for report, status in ((live, 0), (broken, 2)):
+        require(report["status"] == status, "Unexpected status for the live recovery or its broken control")
+        verify_coverage(report, "upgrade", {order})
+        initial = step(report, "upgrade", order, 0, "verified", records_committed=2, acknowledged=2,
+                       first_format_2=0, v1_reader_exit=0, v1_reader_rows=2, lost_replies=0)
+        handoff = step(report, "upgrade", order, 1, "verified", records_committed=4, acknowledged=4,
+                       first_format_2=0, v1_reader_exit=0, v1_reader_rows=4, lost_replies=1,
+                       commits_before_reply=1, pending_record_copies=1, retried_id=3)
+        cutover = step(report, "upgrade", order, 2, "verified", records_committed=6, acknowledged=6,
+                       first_format_2=6, v1_reader_exit=3, v1_reader_rows=5, v1_reader_unsupported=6,
+                       v2_reader_rows=6, v1_writer_rollback_ack=5)
+        recovered = step(report, "upgrade", order, 3, "verified" if status == 0 else "blocked",
+                         records_expected=8, records_committed=8 if status == 0 else 9, acknowledged=8,
+                         duplicate_records=0 if status == 0 else 1, first_duplicate=0 if status == 0 else 7,
+                         missing_records=0, payload_errors=0, reply_errors=0,
+                         first_format_2=6, v1_reader_exit=3, v1_reader_unsupported=6,
+                         v2_reader_rows=8 if status == 0 else 9, lost_replies=2, commits_before_reply=2,
+                         pending_record_copies=1, retried_id=7, v1_writer_rollback_ack=5)
+        require(initial["client_pid"] > 0 and all(row["client_pid"] == initial["client_pid"]
+                for row in (handoff, cutover, recovered)), "The client must survive both writer interruptions")
+        require(initial["writer_pid"] != handoff["writer_pid"] and
+                cutover["writer_pid"] == cutover["writer_before_gate"] and
+                cutover["writer_pid"] != recovered["writer_pid"], "Expected writer replacements and an in-place gate")
+        require(one(report, "step", step=3)["first_failed_metric"] == ("" if status == 0 else "duplicate_records"),
+                "Incorrect reason for the broken retry control")
+
+
+def swaps(order, independent):
+    for position in range(len(order) - 1):
+        left, right = order[position:position + 2]
+        if frozenset((left, right)) in independent:
+            yield position + 1, order[:position] + (right, left) + order[position + 2:]
+
+
+def model_orders(before, independent):
+    # Enumerate the fixture independently and walk each equivalence class through adjacent swaps.
+    eligible = set()
+    for order in permutations(PIPELINE_COMPONENTS):
+        positions = {component: index for index, component in enumerate(order)}
+        if all(positions[first] < positions[second] for first, second in before):
+            eligible.add(order)
+    unseen = eligible.copy()
+    representatives = set()
+    ranking = {component: index for index, component in enumerate(PIPELINE_COMPONENTS)}
+    while unseen:
+        origin = min(unseen, key=lambda order: tuple(ranking[component] for component in order))
+        representatives.add(origin)
+        unseen.remove(origin)
+        reachable = [origin]
+        while reachable:
+            for _, alternative in swaps(reachable.pop(), independent):
+                require(alternative in eligible, "Commutation violates a hard constraint")
+                if alternative in unseen:
+                    unseen.remove(alternative)
+                    reachable.append(alternative)
+    return len(eligible), representatives
+
+
+def verify_model(report, direction, expected_verdict):
+    rows = [row for row in report["events"] if row.get("direction") == direction]
+    requirements = one(report, "rehearsal")["expected"]
+    edges = [row for row in rows if row["event"] == "constraint"]
+    before = {(row["first"], row["second"]) for row in edges if row["kind"] == "before"}
+    independent = {frozenset((row["first"], row["second"])) for row in edges if row["kind"] == "commute"}
+    require(bool(before) and bool(independent) and len(before) + len(independent) == len(edges),
+            "Expected explicit precedence and independence declarations")
+    eligible, representatives = model_orders(before, independent)
+    trials = [row for row in rows if row["event"] == "trial"]
+    audited = [row for row in rows if row["event"] == "commutation_audit"]
+    steps = defaultdict(list)
+    for row in rows:
+        if row["event"] == "step":
+            steps[row["order"]].append(row)
+    require({tuple(row["order"].split(",")) for row in trials} == representatives and
+            len(trials) == len(representatives), "Native trials skipped or repeated a representative")
+    require(set(steps) == {row["order"] for row in trials} | {row["alternate"] for row in audited},
+            "Native observations have no matching planner trial")
+    outcomes = {order: verdict_from_steps(observed, order, requirements) for order, observed in steps.items()}
+    require(all(row["verdict"] == outcomes[row["order"]] for row in trials), "Planner trial verdict disagrees")
+    expected_audits = {(",".join(order), left, ",".join(alternate))
+                       for order in representatives for left, alternate in swaps(order, independent)}
+    require({(row["order"], row["left"], row["alternate"]) for row in audited} == expected_audits and
+            len(audited) == len(expected_audits), "Missing or repeated native swap audit")
+    conflicts = []
+    for row in audited:
+        original, alternate = outcomes[row["order"]], outcomes[row["alternate"]]
+        require("inconclusive" not in (original, alternate) and
+                (row["original"], row["observed"], row["result"]) ==
+                (original, alternate, "agreed" if original == alternate else "counterexample"),
+                "Swap audit disagrees with observed outcomes")
+        if original != alternate:
+            conflicts.append(row)
+    coverage = one(report, "search_coverage", direction=direction)
+    require((coverage["permutations"], coverage["eligible"], coverage["representatives"], coverage["native_trials"],
+             coverage["audits"], coverage["counterexamples"], coverage["audit_errors"], coverage["budget_skips"]) ==
+            (40320, eligible, len(trials), len(trials) + len(audited), len(audited), len(conflicts), 0, 0) and
+            coverage["native_trials"] <= coverage["budget"] == 200, "Incorrect planner coverage or trial budget")
+    counts = Counter(row["verdict"] for row in trials)
+    expected_plan = next((row["order"] for row in trials if row["verdict"] == "verified"), "")
+    independently_assessed = "inconclusive" if conflicts else "verified" if expected_plan else "blocked"
+    require(independently_assessed == expected_verdict, "Unexpected outcome for the model")
+    decision(report, direction, expected_verdict, expected_plan if expected_verdict == "verified" else "",
+             counts["verified"], counts["blocked"])
+    return conflicts
+
+
+def verify_pipeline(pipeline, unsafe):
+    require((pipeline["status"], unsafe["status"]) == (2, 3),
+            "Expected blocked pipeline rollback and a withheld plan for the false independence claim")
+    verify_model(pipeline, "upgrade", "verified")
+    verify_model(pipeline, "rollback", "blocked")
+    conflicts = verify_model(unsafe, "upgrade", "inconclusive")
+    verify_model(unsafe, "rollback", "blocked")
+    require(any(row["original"] == "verified" and row["observed"] == "blocked" and
+                any(item["order"] == row["alternate"] and item["step"] == row["left"] and
+                    item["component"] == "archive" and item["observed"]["restore_exit"] == 3 and
+                    item["first_failed_metric"] == "pipeline_errors"
+                    for item in unsafe["events"] if item["event"] == "step" and item["direction"] == "upgrade")
+                for row in conflicts), "Expected an observed v1 restore rejection behind the false declaration")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--html", type=Path, help="write a standalone HTML report after verification")
+    parser.add_argument("--require-expanded", action="store_true", help="require the expanded rehearsal suite")
     args = parser.parse_args()
     try:
-        reports = read_report(args.evidence)
+        reports = read_report(args.evidence, args.require_expanded)
         verify(reports)
         if args.html:
             from report_html import render
@@ -194,6 +330,9 @@ def main():
     print("PASS: one QNX checker verified parcel routing and found two spooler upgrade orders.")
     print("PASS: all six spooler rollback orders were ruled out. Explicit replay reproduced the retained-record failure.")
     print("PASS: skipped orders cite native failures on the same ordered prefix.")
+    if ("REPLAY", "live") in reports:
+        print("PASS: live rollback worked before record 6. Crash/retry recovered all eight IDs; broken retry duplicated ID 7.")
+        print("PASS: constrained eight-component search and all adjacent-swap audits checked; false independence withheld a plan.")
 
 
 if __name__ == "__main__":

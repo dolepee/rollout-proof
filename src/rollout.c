@@ -10,12 +10,20 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 
-enum { MAX_COMPONENTS = 4, MAX_ORDERS = 24, MAX_METRICS = 24, NAME_SIZE = 40, TIMEOUT_SECONDS = 15 };
+enum { MAX_COMPONENTS = 8, DEFAULT_BUDGET = 200, MAX_BUDGET = 2000, MAX_METRICS = 32, NAME_SIZE = 40,
+       TIMEOUT_SECONDS = 15 };
 enum verdict { VERIFIED, BLOCKED, INCONCLUSIVE };
+enum direction { UPGRADE, ROLLBACK };
+static const char *const direction_names[] = {"upgrade", "rollback"};
 
 struct metric {
     char name[NAME_SIZE];
     long value;
+};
+
+struct constraints {
+    unsigned predecessors[MAX_COMPONENTS];
+    unsigned commutes[MAX_COMPONENTS];
 };
 
 struct manifest {
@@ -25,7 +33,10 @@ struct manifest {
     struct metric required[MAX_METRICS];
     unsigned component_count;
     unsigned required_count;
+    unsigned budget;
     bool prune_prefixes;
+    bool constrained;
+    struct constraints model[2];
 };
 
 struct observations {
@@ -42,6 +53,7 @@ struct rejection {
 
 struct search {
     struct manifest *manifest;
+    const struct constraints *model;
     const char *direction;
     unsigned order[MAX_COMPONENTS];
     char verified_order[MAX_COMPONENTS * NAME_SIZE];
@@ -49,7 +61,13 @@ struct search {
     unsigned blocked;
     unsigned inconclusive;
     unsigned pruned;
-    struct rejection rejections[MAX_ORDERS];
+    unsigned representatives;
+    unsigned attempts;
+    unsigned audits;
+    unsigned audit_errors;
+    unsigned conflicts;
+    unsigned budget_skips;
+    struct rejection *rejections;
     unsigned rejection_count;
 };
 
@@ -108,6 +126,34 @@ static bool parse_count(const char *input, long *value)
     return true;
 }
 
+static bool add_constraint(struct manifest *manifest, const char *key, const char *direction,
+                           const char *left, const char *right)
+{
+    int first = find_component(manifest, left);
+    int second = find_component(manifest, right);
+    if (first < 0 || second < 0 || first == second ||
+        (strcmp(direction, "upgrade") != 0 && strcmp(direction, "rollback") != 0)) {
+        return false;
+    }
+    struct constraints *model = &manifest->model[strcmp(direction, "upgrade") == 0 ? UPGRADE : ROLLBACK];
+    unsigned a = 1U << first;
+    unsigned b = 1U << second;
+    if (strcmp(key, "before") == 0) {
+        if (model->predecessors[second] & a) {
+            return false;
+        }
+        model->predecessors[second] |= a;
+    } else {
+        if (model->commutes[first] & b) {
+            return false;
+        }
+        model->commutes[first] |= b;
+        model->commutes[second] |= a;
+    }
+    manifest->constrained = true;
+    return true;
+}
+
 static bool parse_directive(struct manifest *manifest, const char *path, char *line)
 {
     const char *space = " \t\r\n";
@@ -118,8 +164,23 @@ static bool parse_directive(struct manifest *manifest, const char *path, char *l
     }
     const char *value = strtok_r(NULL, space, &context);
     const char *detail = strtok_r(NULL, space, &context);
+    const char *last = strtok_r(NULL, space, &context);
     if (!value || strtok_r(NULL, space, &context)) {
         return false;
+    }
+    if (strcmp(key, "before") == 0 || strcmp(key, "commute") == 0) {
+        return detail && last && add_constraint(manifest, key, value, detail, last);
+    }
+    if (last) {
+        return false;
+    }
+    if (strcmp(key, "budget") == 0 && !detail && !manifest->budget) {
+        long budget;
+        if (!parse_count(value, &budget) || budget < 1 || budget > MAX_BUDGET) {
+            return false;
+        }
+        manifest->budget = (unsigned)budget;
+        return true;
     }
     if (strcmp(key, "adapter") == 0) {
         return !detail && !manifest->adapter[0] && resolve_adapter(manifest->adapter, path, value);
@@ -155,6 +216,28 @@ static bool parse_directive(struct manifest *manifest, const char *path, char *l
     return false;
 }
 
+static bool validate_model(const struct manifest *manifest)
+{
+    for (unsigned direction = UPGRADE; direction <= ROLLBACK; ++direction) {
+        const struct constraints *model = &manifest->model[direction];
+        unsigned closure[MAX_COMPONENTS];
+        memcpy(closure, model->predecessors, sizeof(closure));
+        for (unsigned through = 0; through < manifest->component_count; ++through) {
+            for (unsigned node = 0; node < manifest->component_count; ++node) {
+                if (closure[node] & (1U << through)) {
+                    closure[node] |= closure[through];
+                }
+            }
+        }
+        for (unsigned node = 0; node < manifest->component_count; ++node) {
+            if (closure[node] & ((1U << node) | model->commutes[node])) {
+                return false;
+            }
+        }
+    }
+    return !manifest->constrained || !manifest->prune_prefixes;
+}
+
 static bool read_manifest(struct manifest *manifest, const char *filename)
 {
     char path[PATH_MAX];
@@ -182,10 +265,13 @@ static bool read_manifest(struct manifest *manifest, const char *filename)
         }
     }
     valid = valid && !ferror(file) && manifest->name[0] && manifest->adapter[0] &&
-        manifest->component_count >= 2 && manifest->required_count > 0;
+        manifest->component_count >= 2 && manifest->required_count > 0 && validate_model(manifest);
     fclose(file);
     if (!valid) {
-        fprintf(stderr, "%s:%u: invalid or incomplete workload manifest\n", filename, row);
+        fprintf(stderr, "%s:%u: invalid workload manifest or conflicting constraints\n", filename, row);
+    }
+    if (!manifest->budget) {
+        manifest->budget = DEFAULT_BUDGET;
     }
     return valid;
 }
@@ -335,11 +421,54 @@ static bool prune_order(struct search *search, const char *order)
     return false;
 }
 
-static void check_order(struct search *search, bool use_pruning)
+static bool reserve_trial(struct search *search)
+{
+    if (search->attempts == search->manifest->budget) {
+        ++search->budget_skips;
+        return false;
+    }
+    ++search->attempts;
+    return true;
+}
+
+static void audit_commutations(struct search *search, const char *order, enum verdict original)
+{
+    unsigned count = search->manifest->component_count;
+    for (unsigned left = 0; left + 1 < count; ++left) {
+        unsigned first = search->order[left];
+        unsigned second = search->order[left + 1];
+        if (!(search->model->commutes[first] & (1U << second)) || !reserve_trial(search)) {
+            continue;
+        }
+        search->order[left] = second;
+        search->order[left + 1] = first;
+        char alternate[MAX_COMPONENTS * NAME_SIZE];
+        describe_order(search->manifest, search->order, count, alternate);
+        struct rejection rejection = {0};
+        enum verdict tested = run_trial(search, alternate, &rejection);
+        search->order[left] = first;
+        search->order[left + 1] = second;
+        ++search->audits;
+        bool incomplete = tested == INCONCLUSIVE || original == INCONCLUSIVE;
+        bool conflict = !incomplete && tested != original;
+        search->audit_errors += incomplete;
+        search->conflicts += conflict;
+        printf("{\"event\":\"commutation_audit\",\"workload\":\"%s\",\"direction\":\"%s\","
+               "\"order\":\"%s\",\"alternate\":\"%s\",\"left\":%u,\"original\":\"%s\","
+               "\"observed\":\"%s\",\"result\":\"%s\"}\n",
+               search->manifest->name, search->direction, order, alternate, left + 1, verdict_name(original),
+               verdict_name(tested), incomplete ? "inconclusive" : conflict ? "counterexample" : "agreed");
+    }
+}
+
+static void check_order(struct search *search, bool use_pruning, bool audit)
 {
     char order[MAX_COMPONENTS * NAME_SIZE];
     describe_order(search->manifest, search->order, search->manifest->component_count, order);
     if (use_pruning && prune_order(search, order)) {
+        return;
+    }
+    if (!reserve_trial(search)) {
         return;
     }
     struct rejection rejection = {0};
@@ -362,28 +491,91 @@ static void check_order(struct search *search, bool use_pruning)
     }
     printf("{\"event\":\"trial\",\"workload\":\"%s\",\"direction\":\"%s\",\"order\":\"%s\",\"verdict\":\"%s\"}\n",
            search->manifest->name, search->direction, order, verdict_name(verdict));
+    if (audit) {
+        audit_commutations(search, order, verdict);
+    }
+}
+
+static bool canonical_extension(const struct search *search, unsigned depth, unsigned candidate)
+{
+    // An independent candidate may move left across any uninterrupted run of commuting moves.
+    // Keep the lexicographically first representative of each such equivalence class.
+    while (depth) {
+        unsigned earlier = search->order[--depth];
+        if (!(search->model->commutes[candidate] & (1U << earlier))) {
+            break;
+        }
+        if (earlier > candidate) {
+            return false;
+        }
+    }
+    return true;
 }
 
 static void search_orders(struct search *search, unsigned depth, unsigned used)
 {
     if (depth == search->manifest->component_count) {
-        check_order(search, search->manifest->prune_prefixes);
+        ++search->representatives;
+        check_order(search, search->manifest->prune_prefixes, search->manifest->constrained);
         return;
     }
     for (unsigned candidate = 0; candidate < search->manifest->component_count; ++candidate) {
-        if (!(used & (1U << candidate))) {
+        if (!(used & (1U << candidate)) && !(search->model->predecessors[candidate] & ~used) &&
+            canonical_extension(search, depth, candidate)) {
             search->order[depth] = candidate;
             search_orders(search, depth + 1, used | (1U << candidate));
         }
     }
 }
 
+static unsigned eligible_orders(const struct search *search)
+{
+    unsigned counts[1U << MAX_COMPONENTS] = {1};
+    unsigned full = (1U << search->manifest->component_count) - 1U;
+    for (unsigned used = 0; used < full; ++used) {
+        for (unsigned next = 0; next < search->manifest->component_count; ++next) {
+            unsigned move = 1U << next;
+            if (!(used & move) && !(search->model->predecessors[next] & ~used)) {
+                counts[used | move] += counts[used];
+            }
+        }
+    }
+    return counts[full];
+}
+
+static void print_model(const struct search *search)
+{
+    unsigned possible = 1;
+    for (unsigned a = 0; a < search->manifest->component_count; ++a) {
+        possible *= a + 1;
+        for (unsigned b = 0; b < search->manifest->component_count; ++b) {
+            bool before = (search->model->predecessors[b] & (1U << a)) != 0;
+            bool commute = a < b && (search->model->commutes[a] & (1U << b));
+            if (before || commute) {
+                printf("{\"event\":\"constraint\",\"workload\":\"%s\",\"direction\":\"%s\","
+                       "\"kind\":\"%s\",\"first\":\"%s\",\"second\":\"%s\"}\n",
+                       search->manifest->name, search->direction, before ? "before" : "commute",
+                       search->manifest->components[a], search->manifest->components[b]);
+            }
+        }
+    }
+    printf("{\"event\":\"search_coverage\",\"workload\":\"%s\",\"direction\":\"%s\","
+           "\"permutations\":%u,\"eligible\":%u,\"representatives\":%u,\"native_trials\":%u,"
+           "\"audits\":%u,\"audit_errors\":%u,\"counterexamples\":%u,\"budget\":%u,\"budget_skips\":%u}\n",
+           search->manifest->name, search->direction, possible, eligible_orders(search), search->representatives,
+           search->attempts, search->audits, search->audit_errors, search->conflicts, search->manifest->budget,
+           search->budget_skips);
+}
+
 static enum verdict print_decision(const struct search *search)
 {
-    enum verdict verdict = search->verified ? VERIFIED : (search->inconclusive ? INCONCLUSIVE : BLOCKED);
+    bool incomplete = search->conflicts || search->budget_skips || search->audit_errors;
+    enum verdict verdict = incomplete ? INCONCLUSIVE :
+        search->verified ? VERIFIED : search->inconclusive ? INCONCLUSIVE : BLOCKED;
     printf("{\"event\":\"decision\",\"workload\":\"%s\",\"direction\":\"%s\",\"verdict\":\"%s\","
            "\"plan\":\"%s\",\"verified\":%u,\"blocked\":%u,\"inconclusive\":%u,\"pruned\":%u}\n",
-           search->manifest->name, search->direction, verdict_name(verdict), search->verified_order, search->verified,
+           search->manifest->name, search->direction, verdict_name(verdict), incomplete ? "" : search->verified_order,
+           search->verified,
            search->blocked, search->inconclusive, search->pruned);
     return verdict;
 }
@@ -419,8 +611,10 @@ int main(int argc, char **argv)
     if (!read_manifest(&manifest, argv[2])) {
         return EXIT_FAILURE;
     }
-    struct search upgrade = {.manifest = &manifest, .direction = "upgrade"};
-    struct search rollback = {.manifest = &manifest, .direction = "rollback"};
+    struct search upgrade = {.manifest = &manifest, .model = &manifest.model[UPGRADE],
+                             .direction = direction_names[UPGRADE]};
+    struct search rollback = {.manifest = &manifest, .model = &manifest.model[ROLLBACK],
+                              .direction = direction_names[ROLLBACK]};
     struct search *selected = verify_order && strcmp(argv[3], "rollback") == 0 ? &rollback : &upgrade;
     if (verify_order && !explicit_order(selected, argc - 4, argv + 4)) {
         fputs("Use every manifest component exactly once.\n", stderr);
@@ -438,13 +632,24 @@ int main(int argc, char **argv)
     puts("}");
     enum verdict result;
     if (search_all) {
+        struct rejection *evidence = manifest.prune_prefixes ? calloc(manifest.budget, sizeof(*evidence)) : NULL;
+        if (manifest.prune_prefixes && !evidence) {
+            perror("allocate prefix evidence");
+            return EXIT_FAILURE;
+        }
+        upgrade.rejections = rollback.rejections = evidence;
         search_orders(&upgrade, 0, 0);
         search_orders(&rollback, 0, 0);
+        free(evidence);
+        if (manifest.constrained || upgrade.budget_skips || rollback.budget_skips) {
+            print_model(&upgrade);
+            print_model(&rollback);
+        }
         enum verdict forward = print_decision(&upgrade);
         enum verdict backward = print_decision(&rollback);
         result = forward > backward ? forward : backward;
     } else {
-        check_order(selected, false);
+        check_order(selected, false, false);
         result = print_decision(selected);
     }
     if (fflush(stdout) == EOF) {

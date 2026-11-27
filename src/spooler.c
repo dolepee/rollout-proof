@@ -1,6 +1,9 @@
 #include "process.h"
 #include "spool_format.h"
 #include "trial.h"
+#ifdef EXPANDED_PIPELINE
+#include "spool_pipeline.h"
+#endif
 
 #include <limits.h>
 #include <stdio.h>
@@ -28,6 +31,9 @@ bool start_workload(const char *directory, int version)
     }
     snprintf(spool_path, sizeof(spool_path), "%s/records.log", temporary_dir);
     snprintf(index_path, sizeof(index_path), "%s/records.idx", temporary_dir);
+#ifdef EXPANDED_PIPELINE
+    start_pipeline(temporary_dir, version);
+#endif
     return true;
 }
 
@@ -40,7 +46,11 @@ bool replace_component(const char *name, int version)
     } else if (strcmp(name, "indexer") == 0) {
         indexer_version = version;
     } else {
+#ifdef EXPANDED_PIPELINE
+        return replace_stage(name, version);
+#else
         return false;
+#endif
     }
     return true;
 }
@@ -231,12 +241,19 @@ bool observe_workload(unsigned step)
     observe(step, "index_exit", index_exit);
     observe(step, "index_unsupported_record", entries.unsupported_record);
     observe(step, "index_unsupported_format", entries.unsupported_format);
+#ifdef EXPANDED_PIPELINE
+    return observe_pipeline(binary_dir, spool_path, step);
+#else
     return true;
+#endif
 }
 
 void stop_workload(void)
 {
     if (spool_path[0]) {
+#ifdef EXPANDED_PIPELINE
+        stop_pipeline();
+#endif
         unlink(spool_path);
         unlink(index_path);
         rmdir(temporary_dir);

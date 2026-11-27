@@ -65,6 +65,56 @@ def pruning_rows(spooler):
         for row in events(spooler, "pruned"))
 
 
+def expanded_sections(reports):
+    if ("REPLAY", "live") not in reports:
+        return ""
+    live = reports["REPLAY", "live"]
+    broken = reports["REPLAY", "live-broken"]
+    pipeline = reports["PLAN", "pipeline"]
+    unsafe = reports["PLAN", "pipeline-unsafe"]
+    cutover = events(live, "step", component="activate")[0]["observed"]
+    recovery = events(live, "step", component="recover")[0]["observed"]
+    duplicate = events(broken, "step", component="recover")[0]["observed"]
+    examples = events(unsafe, "commutation_audit", result="counterexample")
+    example = next(row for row in examples if row["original"] == "verified" and row["observed"] == "blocked")
+    coverage_rows = ""
+    for row in events(pipeline, "search_coverage"):
+        direction = row["direction"]
+        verdict = decision(pipeline, direction)
+        coverage_rows += (
+            f'<tr><th scope="row">{safe(direction.title())}</th>'
+            f'<td>{row["eligible"]:,} of {row["permutations"]:,}</td>'
+            f'<td>{safe(row["representatives"])}</td><td>{safe(row["native_trials"])}</td>'
+            f'<td><span class="status {safe(verdict["verdict"])}">{safe(verdict["verdict"].title())}</span></td></tr>'
+        )
+    plan = decision(pipeline, "upgrade")["plan"]
+    return f"""
+  <section id="live" aria-labelledby="live-heading">
+    <h2 id="live-heading">Rollback and recovery with live requests</h2>
+    <ol>
+      <li>The v1 writer was restored and acknowledged record {safe(cutover["v1_writer_rollback_ack"])}.</li>
+      <li>The v2 writer switched formats in place. The v1 reader rejected record {safe(cutover["v1_reader_unsupported"])}.</li>
+      <li>The v2 writer committed record {safe(recovery["retried_id"])} before it was killed. The same client
+      reconnected and retried. The independent reader found {safe(recovery["v2_reader_rows"])} records with
+      {safe(recovery["duplicate_records"])} duplicates and {safe(recovery["missing_records"])} missing.</li>
+    </ol>
+    <p>The broken retry acknowledged the same requests but stored record {safe(duplicate["first_duplicate"])} twice.</p>
+  </section>
+  <section id="planner" aria-labelledby="planner-heading">
+    <h2 id="planner-heading">Eight-component release search</h2>
+    <table><thead><tr><th scope="col">Direction</th><th scope="col">Allowed by policy</th>
+    <th scope="col">Representative orders</th><th scope="col">Native runs with audits</th><th scope="col">Verdict</th></tr></thead>
+    <tbody>{coverage_rows}</tbody></table>
+    <p>Verified upgrade <code>{safe(order_text(plan))}</code></p>
+    <details>
+      <summary>See the false independence claim</summary>
+      <p><code>{safe(order_text(example["order"]))}</code> passed. The adjacent swap
+      <code>{safe(order_text(example["alternate"]))}</code> failed when the old restore worker read a new archive.
+      The planner withheld its recommendation for that model.</p>
+    </details>
+  </section>"""
+
+
 def render(reports):
     parcel = reports["PLAN", "parcel"]
     spooler = reports["PLAN", "spooler"]
@@ -84,6 +134,8 @@ def render(reports):
                     for key, report in reports.items()
                     for row in [{"rehearsal": key[0], "status": report["status"]}, *report["events"]])
     css = Path(__file__).with_name("report.css").read_text(encoding="utf-8")
+    expanded = expanded_sections(reports)
+    expansion_nav = '<a href="#live">Live recovery</a><a href="#planner">Planner</a>' if expanded else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -98,10 +150,11 @@ def render(reports):
 <header>
   <div class="wrap masthead">
     <div><p class="platform">Native QNX {safe(version)} · x86-64 QEMU</p><h1>Rollout Proof</h1></div>
-    <nav aria-label="Report sections"><a href="#comparison">Compare orders</a><a href="#replay">Replay</a></nav>
+    <nav aria-label="Report sections">{expansion_nav}<a href="#comparison">Compare orders</a><a href="#replay">Replay</a></nav>
   </div>
 </header>
 <main id="main" class="wrap">
+  {expanded}
   <section class="hero" aria-labelledby="rollback-heading">
     <div>
       <p class="status blocked">Spooler rollback blocked</p>
