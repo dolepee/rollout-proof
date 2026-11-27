@@ -43,8 +43,11 @@ cat > "$image/autorun.sh" <<'SH'
 #!/bin/sh
 base=/system/rollout-proof
 checker=$base/bin/rollout-proof
-printf 'ROLLOUT_PROVENANCE='
-cat "$base/provenance.json"
+if ! IFS= read -r provenance < "$base/provenance.json"; then
+    printf 'ROLLOUT_QEMU_STATUS=1\n'
+    exit 1
+fi
+printf 'ROLLOUT_PROVENANCE=%s\n' "$provenance"
 if ! actual_hash=$("$base/bin/verify-sha" dgst -sha256 "$checker"); then
     printf 'ROLLOUT_QEMU_STATUS=1\n'
     exit 1
