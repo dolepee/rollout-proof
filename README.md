@@ -2,6 +2,20 @@
 
 Rollout Proof rehearses process upgrades, rollbacks, and recovery on QNX OS 8.0. It checks application outcomes in isolated trials and recommends a release order for the declared requirements. The live spool follows one client across writer replacements and identifies when retained data prevents rollback. The eight-component planner searches within deployment constraints and checks independence claims with native swap trials.
 
+## Verify the recorded QNX run
+
+A clean checkout of source commit [`40c28ea`](https://github.com/dolepee/rollout-proof/commit/40c28ead3fabfbae26375f4a020927d133e54e26) built and passed the full suite on QNX OS 8.0.0 in x86-64 QEMU. The [captured native log](evidence/qnx-8.0.0-reviewed.txt) includes the live crash and recovery, the watchdog workload, the constraint audits, and the original rollback replay.
+
+```sh
+python3 verify-report.py evidence/qnx-8.0.0-reviewed.txt --require-reviewed --html rollout-report.html
+```
+
+This command verifies the recorded observations and writes a standalone report using Python 3. Use the build steps below to run a fresh rehearsal on QNX.
+
+- **Live recovery.** The old writer accepted record 5. After the format change, the old reader rejected record 6. The same client recovered all eight IDs after a writer crash. The broken retry duplicated record 7.
+- **Watchdog.** The v1 watchdog restarted a v2 worker before it completed a unit. Watchdog-first upgrade and worker-first rollback both passed.
+- **Planner coverage.** Per direction, 84 of the 6,720 policy-eligible orders ran on QNX, including 68 swap audits. The remaining 6,636 orders were unexecuted. The upgrade order passed its own trial. The rollback block applies under the declared model. A false independence declaration produced two counterexamples and the checker withheld a recommendation.
+
 ## Build and run in QEMU
 
 Use a licensed QNX SDP 8.0 installation with the QNX SQLite Database package on an x86-64 Linux build host. The QEMU runner needs `qemu-system-x86_64`, Perl, and Python 3.
@@ -66,10 +80,6 @@ Verdicts apply to the tested inputs, selected versions, and declared policy. A v
 
 Run `python3 tests/test-planner.py` on a host with a C compiler to reproduce the four-component review case where every adjacent swap passes but the last order in the class fails. The tests also check a five-component case where an untested order fails and the decision marks its coverage as partial.
 
-## Inspect the committed QNX run
+## License
 
-The [captured QNX 8.0.0 run](evidence/qnx-8.0.0.txt) includes both workloads and the explicit rollback replay. Check the recorded observations and render the local HTML report without a QNX SDK:
-
-```sh
-python3 verify-report.py evidence/qnx-8.0.0.txt --html rollout-report.html
-```
+Rollout Proof is released under the [MIT license](LICENSE). A fresh native run uses your licensed QNX SDP.
