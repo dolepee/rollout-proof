@@ -88,11 +88,24 @@ def expanded_sections(reports):
     before completion. The separate unit ledger was empty. Upgrading the watchdog first allowed the same unit to
     finish exactly once. Rolling back the worker first also passed.</p>
   </section>"""
+    mqtt_section = ""
+    if ("PLAN", "mqtt") in reports:
+        mqtt = reports["PLAN", "mqtt"]
+        rollback = events(mqtt, "step", direction="rollback", order="broker,subscriber", step=1)[0]["observed"]
+        mqtt_section = f"""
+  <section id="mqtt" aria-labelledby="mqtt-heading">
+    <h2 id="mqtt-heading">Upstream service · Eclipse Mosquitto</h2>
+    <p>The 1.5.6 broker delivered the retained MQTT payload after opening the earlier database.
+    Rolling back to 1.5.5 failed at startup on saved format {safe(rollback["saved_db_format"])}
+    (exit {safe(rollback["broker_exit"])}). The subscriber received no retained message.
+    The same checker tried both orders.</p>
+  </section>"""
     coverage_rows = ""
     for row in events(pipeline, "search_coverage"):
         direction = row["direction"]
         verdict = decision(pipeline, direction)
-        label = "Verified order" if verdict["verdict"] == "verified" else "Blocked under model"
+        label = {"verified": "Verified order", "blocked": "Blocked under model",
+                 "inconclusive": "Inconclusive"}[verdict["verdict"]]
         coverage_rows += (
             f'<tr><th scope="row">{safe(direction.title())}</th>'
             f'<td>{row["eligible"]:,} of {row["permutations"]:,}</td>'
@@ -114,6 +127,7 @@ def expanded_sections(reports):
     <p>The broken retry acknowledged the same requests but stored record {safe(duplicate["first_duplicate"])} twice.</p>
   </section>
   {watchdog_section}
+  {mqtt_section}
   <section id="planner" aria-labelledby="planner-heading">
     <h2 id="planner-heading">Eight-component release search</h2>
     <table><thead><tr><th scope="col">Direction</th><th scope="col">Allowed by policy</th>
@@ -121,8 +135,8 @@ def expanded_sections(reports):
     <th scope="col">Eligible orders without a trial</th><th scope="col">Verdict</th></tr></thead>
     <tbody>{coverage_rows}</tbody></table>
     <p>Verified upgrade <code>{safe(order_text(plan))}</code></p>
-    <p>The upgrade verdict uses its recorded native run. Rollback coverage depends on the declared independence.
-    The audited orders are a sample of the eligible orders.</p>
+    <p>The upgrade verdict uses its recorded native run. The table shows the orders the checker ran and the
+    eligible orders it did not run.</p>
     <details>
       <summary>See the false independence claim</summary>
       <p><code>{safe(order_text(example["order"]))}</code> passed. The adjacent swap
@@ -153,6 +167,14 @@ def render(reports):
     css = Path(__file__).with_name("report.css").read_text(encoding="utf-8")
     expanded = expanded_sections(reports)
     expansion_nav = '<a href="#live">Live recovery</a><a href="#planner">Planner</a>' if expanded else ""
+    if ("PLAN", "mqtt") in reports:
+        expansion_nav += '<a href="#mqtt">Mosquitto</a>'
+    provenance = spooler.get("provenance")
+    identity = ""
+    if provenance:
+        identity = (f'<details><summary>Native build identity</summary><p>Source commit '
+                    f'<code>{safe(provenance["source_commit"])}</code></p>'
+                    f'<p>Checker SHA-256 <code>{safe(provenance["checker_sha256"])}</code></p></details>')
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -213,6 +235,7 @@ def render(reports):
     <h2 id="replay-heading">Replay the blocked rollback</h2>
     <p>Run this in the packaged QNX guest. The replay reproduced the same rejection and returned checker exit {safe(replay["status"])}.</p>
     <pre><code>/system/rollout-proof/bin/rollout-proof verify /system/rollout-proof/workloads/spooler.conf rollback {safe(rollback_test["order"].replace(",", " "))}</code></pre>
+    {identity}
     <details><summary>Inspect all native observations</summary><pre><code>{safe(raw)}</code></pre></details>
   </section>
 </main>

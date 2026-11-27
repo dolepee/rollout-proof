@@ -3,16 +3,20 @@
 
 import argparse
 from collections import Counter, defaultdict
+from hashlib import sha256
 from itertools import permutations
 import json
 from pathlib import Path
+import re
 
 BASE_REHEARSALS = {("PLAN", "parcel"), ("PLAN", "spooler"), ("REPLAY", "spooler")}
 EXPANDED_REHEARSALS = BASE_REHEARSALS | {
     ("REPLAY", "live"), ("REPLAY", "live-broken"), ("PLAN", "pipeline"), ("PLAN", "pipeline-unsafe")
 }
 REVIEWED_REHEARSALS = EXPANDED_REHEARSALS | {("PLAN", "watchdog")}
+MQTT_REHEARSALS = REVIEWED_REHEARSALS | {("PLAN", "mqtt")}
 PIPELINE_COMPONENTS = ("reader", "indexer", "writer", "restore", "archive", "ingest", "export", "audit")
+WORKLOADS = Path(__file__).resolve().with_name("workloads")
 
 
 def require(condition, message):
@@ -20,12 +24,50 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def read_report(path, require_expanded=False, require_reviewed=False):
+def manifest_bytes(workload):
+    if workload == "pipeline-unsafe":
+        pipeline = (WORKLOADS / "pipeline.conf").read_bytes()
+        return (pipeline.replace(b"name pipeline\n", b"name pipeline-unsafe\n", 1) +
+                b"\n# Negative control: the old restore worker rejects archives written by v2.\n"
+                b"commute upgrade restore archive\n")
+    return (WORKLOADS / f"{workload}.conf").read_bytes()
+
+
+def manifest_directives(workload):
+    for line in manifest_bytes(workload).decode().splitlines():
+        words = line.split()
+        if words and not words[0].startswith("#"):
+            yield words
+
+
+def verify_provenance(provenance, reports):
+    require(provenance["schema"] == 2 and
+            re.fullmatch(r"[0-9a-f]{40}", provenance["source_commit"]) and
+            re.fullmatch(r"[0-9a-f]{64}", provenance["checker_sha256"]),
+            "Invalid source or checker identity")
+    manifests = provenance["manifests_sha256"]
+    require({name for _, name in reports} <= manifests.keys(), "Missing workload identities")
+    for workload in {name for _, name in reports}:
+        require(manifests[workload] == sha256(manifest_bytes(workload)).hexdigest(),
+                f"Manifest digest disagrees with the checkout for {workload}")
+
+
+def read_report(path, require_expanded=False, require_reviewed=False, require_provenance=False):
     current = None
     reports = {}
     final = False
+    provenance = None
+    checker_digest = None
     for line in path.read_text().splitlines():
-        if line.startswith(("ROLLOUT_PLAN_BEGIN=", "ROLLOUT_REPLAY_BEGIN=")):
+        if line.startswith("ROLLOUT_PROVENANCE="):
+            require(provenance is None and not reports and not final, "Unexpected provenance marker")
+            provenance = json.loads(line.split("=", 1)[1])
+            require(isinstance(provenance, dict), "Invalid provenance marker")
+        elif line.startswith("ROLLOUT_CHECKER_SHA256="):
+            require(provenance is not None and checker_digest is None and not reports and not final,
+                    "Unexpected target checker digest")
+            checker_digest = line.split("=", 1)[1]
+        elif line.startswith(("ROLLOUT_PLAN_BEGIN=", "ROLLOUT_REPLAY_BEGIN=")):
             require(current is None and not final, "Unexpected start of a rehearsal")
             kind, name = line.split("=", 1)
             current = (kind.split("_")[1], name)
@@ -40,16 +82,23 @@ def read_report(path, require_expanded=False, require_reviewed=False):
             require(current == (kind.split("_")[1], name), "Mismatched rehearsal end")
             reports[current]["status"] = int(status)
             current = None
-        elif line == "ROLLOUT_QEMU_STATUS=0":
+        elif line.startswith("ROLLOUT_QEMU_STATUS="):
             require(current is None and not final, "Unexpected final status marker")
+            require(line == "ROLLOUT_QEMU_STATUS=0", "QNX guest reported a failed rehearsal")
             final = True
     require(final and current is None, "QNX guest did not finish the complete rehearsal")
-    allowed = [REVIEWED_REHEARSALS]
+    allowed = [REVIEWED_REHEARSALS, MQTT_REHEARSALS]
     if not require_reviewed:
         allowed.append(EXPANDED_REHEARSALS)
         if not require_expanded:
             allowed.append(BASE_REHEARSALS)
     require(set(reports) in allowed, "QNX evidence is missing a required rehearsal")
+    require(not require_provenance or provenance is not None, "Missing build provenance")
+    if provenance is not None:
+        verify_provenance(provenance, reports)
+        require(checker_digest == provenance["checker_sha256"], "Target executable does not match the build identity")
+        for report in reports.values():
+            report["provenance"] = provenance
     return reports
 
 
@@ -146,6 +195,15 @@ def verify(reports):
                 f"Expected QNX 8.0 for {workload}")
         require(not any(row["event"] == "capture_error" for row in report["events"]),
                 f"Incomplete native evidence for {workload}")
+        expected = {row[1]: int(row[2]) for row in manifest_directives(workload) if row[0] == "expect"}
+        permitted = [expected]
+        if "provenance" not in report and workload in ("live", "live-broken"):
+            permitted.append({"duplicate_records": 0, "missing_records": 0, "payload_errors": 0,
+                              "reply_errors": 0, "phase_ok": 1})
+        actual = header["expected"]
+        require(all(type(value) is int for value in actual.values()) and
+                any(list(actual.items()) == list(candidate.items()) for candidate in permitted),
+                f"Logged requirements disagree with the manifest for {workload}")
 
     decision(parcel, "upgrade", "verified", "scanner,router", 1, 1)
     decision(parcel, "rollback", "verified", "router,scanner", 1, 1)
@@ -193,9 +251,33 @@ def verify(reports):
     if ("REPLAY", "live") in reports:
         verify_live(reports["REPLAY", "live"], reports["REPLAY", "live-broken"])
         verify_pipeline(reports["PLAN", "pipeline"], reports["PLAN", "pipeline-unsafe"],
-                        reviewed=("PLAN", "watchdog") in reports)
+                        reviewed=("PLAN", "watchdog") in reports,
+                        fail_closed="provenance" in reports["PLAN", "pipeline"])
     if ("PLAN", "watchdog") in reports:
         verify_watchdog(reports["PLAN", "watchdog"])
+    if ("PLAN", "mqtt") in reports:
+        verify_mqtt(reports["PLAN", "mqtt"])
+
+
+def verify_mqtt(report):
+    require(report["status"] == 2, "Expected a verified broker upgrade and blocked rollback")
+    provenance = report.get("provenance", {})
+    require(len(provenance.get("broker_sha256", [])) == 2 and
+            all(re.fullmatch(r"[0-9a-f]{64}", digest) for digest in provenance["broker_sha256"]) and
+            provenance["broker_sha256"][0] != provenance["broker_sha256"][1], "Missing broker build identities")
+    orders = {"broker,subscriber", "subscriber,broker"}
+    for direction in ("upgrade", "rollback"):
+        verify_coverage(report, direction, orders)
+    decision(report, "upgrade", "verified", "broker,subscriber", 2, 0)
+    decision(report, "rollback", "blocked", "", 0, 2)
+    for order in orders:
+        step(report, "upgrade", order, 0, "verified", broker_version=1, retained_match=1, saved_db_format=3)
+        step(report, "upgrade", order, 2, "verified", broker_version=2, subscriber_protocol=4, retained_match=1)
+        step(report, "rollback", order, 0, "verified", broker_version=2, retained_match=1, saved_db_format=4)
+        broker_step = order.split(",").index("broker") + 1
+        rejected = step(report, "rollback", order, broker_step, "blocked", broker_version=1,
+                        retained_match=0, broker_ready=0, saved_db_format=4, unsupported_database=1)
+        require(rejected["broker_exit"] > 0, "The old broker must reject the checkpoint at startup")
 
 
 def verify_watchdog(watchdog):
@@ -286,10 +368,17 @@ def model_orders(before, independent):
     return len(eligible), representatives
 
 
-def verify_model(report, direction, expected_verdict, reviewed):
+def verify_model(report, direction, expected_verdict, reviewed, fail_closed=False):
     rows = [row for row in report["events"] if row.get("direction") == direction]
     requirements = one(report, "rehearsal")["expected"]
     edges = [row for row in rows if row["event"] == "constraint"]
+    declared_edges = {(row[0], row[2], row[3]) if row[0] == "before"
+                      else (row[0], *sorted(row[2:]))
+                      for row in manifest_directives(one(report, "rehearsal")["workload"])
+                      if row[0] in ("before", "commute") and row[1] == direction}
+    logged_edges = {(row["kind"], row["first"], row["second"]) if row["kind"] == "before"
+                    else (row["kind"], *sorted((row["first"], row["second"]))) for row in edges}
+    require(logged_edges == declared_edges, "Logged constraints disagree with the manifest")
     before = {(row["first"], row["second"]) for row in edges if row["kind"] == "before"}
     independent = {frozenset((row["first"], row["second"])) for row in edges if row["kind"] == "commute"}
     require(bool(before) and bool(independent) and len(before) + len(independent) == len(edges),
@@ -337,13 +426,15 @@ def verify_model(report, direction, expected_verdict, reviewed):
                 "Incorrect count of orders without native trials")
     counts = Counter(row["verdict"] for row in trials)
     expected_plan = next((row["order"] for row in trials if row["verdict"] == "verified"), "")
-    independently_assessed = "inconclusive" if conflicts else "verified" if expected_plan else "blocked"
+    unexecuted = eligible - coverage["native_trials"]
+    partial_block = fail_closed and unexecuted and not expected_plan and not conflicts
+    independently_assessed = ("inconclusive" if conflicts or partial_block
+                              else "verified" if expected_plan else "blocked")
     require(independently_assessed == expected_verdict, "Unexpected outcome for the model")
     decision(report, direction, expected_verdict, expected_plan if expected_verdict == "verified" else "",
              counts["verified"], counts["blocked"])
     if reviewed:
         result = one(report, "decision", direction=direction)
-        unexecuted = coverage["unexecuted"]
         scope = {
             "verified": "tested_order", "inconclusive": "none",
             "blocked": "declared_model" if unexecuted else "all_eligible_orders",
@@ -351,16 +442,21 @@ def verify_model(report, direction, expected_verdict, reviewed):
         require((result["scope"], result["coverage"], result["unexecuted"], result["native_trials"], result["audits"])
                 == (scope, "partial" if unexecuted else "complete", unexecuted, coverage["native_trials"],
                     coverage["audits"]), "Decision does not disclose the observed coverage and verdict scope")
+        if partial_block:
+            require(result.get("reason") == "untested_orders", "Missing reason for inconclusive search coverage")
+        if fail_closed and conflicts and expected_plan:
+            require(result.get("tested_plan") == expected_plan, "Missing directly tested order behind the rejected model")
     return conflicts
 
 
-def verify_pipeline(pipeline, unsafe, reviewed=False):
-    require((pipeline["status"], unsafe["status"]) == (2, 3),
-            "Expected blocked pipeline rollback and a withheld plan for the false independence claim")
-    verify_model(pipeline, "upgrade", "verified", reviewed)
-    verify_model(pipeline, "rollback", "blocked", reviewed)
-    conflicts = verify_model(unsafe, "upgrade", "inconclusive", reviewed)
-    verify_model(unsafe, "rollback", "blocked", reviewed)
+def verify_pipeline(pipeline, unsafe, reviewed=False, fail_closed=False):
+    require((pipeline["status"], unsafe["status"]) == (3 if fail_closed else 2, 3),
+            "Expected incomplete pipeline coverage and a withheld plan for the false independence claim")
+    rollback = "inconclusive" if fail_closed else "blocked"
+    verify_model(pipeline, "upgrade", "verified", reviewed, fail_closed)
+    verify_model(pipeline, "rollback", rollback, reviewed, fail_closed)
+    conflicts = verify_model(unsafe, "upgrade", "inconclusive", reviewed, fail_closed)
+    verify_model(unsafe, "rollback", rollback, reviewed, fail_closed)
     require(any(row["original"] == "verified" and row["observed"] == "blocked" and
                 any(item["order"] == row["alternate"] and item["step"] == row["left"] and
                     item["component"] == "archive" and item["observed"]["restore_exit"] == 3 and
@@ -375,9 +471,10 @@ def main():
     parser.add_argument("--html", type=Path, help="write a standalone HTML report after verification")
     parser.add_argument("--require-expanded", action="store_true", help="require the expanded rehearsal suite")
     parser.add_argument("--require-reviewed", action="store_true", help="require the watchdog and expanded audit suite")
+    parser.add_argument("--require-provenance", action="store_true", help="require source, checker and manifest identities")
     args = parser.parse_args()
     try:
-        reports = read_report(args.evidence, args.require_expanded, args.require_reviewed)
+        reports = read_report(args.evidence, args.require_expanded, args.require_reviewed, args.require_provenance)
         verify(reports)
         if args.html:
             from report_html import render
@@ -392,6 +489,8 @@ def main():
         print("PASS: constrained eight-component search and swap audits checked; false independence withheld a plan.")
     if ("PLAN", "watchdog") in reports:
         print("PASS: v1 watchdog restarted the v2 worker before completion; watchdog-first upgrade and worker-first rollback passed.")
+    if ("PLAN", "mqtt") in reports:
+        print("PASS: Mosquitto preserved retained MQTT data during upgrade; the old broker rejected the newer checkpoint.")
 
 
 if __name__ == "__main__":

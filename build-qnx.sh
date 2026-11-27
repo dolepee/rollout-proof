@@ -19,6 +19,13 @@ qcc "${flags[@]}" src/trial.c src/spooler.c src/process.c -o "$target/bin/rollou
 qcc "${flags[@]}" -DEXPANDED_PIPELINE src/trial.c src/spooler.c src/spool_pipeline.c src/process.c \
     -o "$target/bin/rollout-pipeline"
 qcc "${flags[@]}" src/trial.c src/watchdog.c src/process.c -o "$target/bin/rollout-watchdog"
+if [[ -n "${ROLLOUT_MQTT_BROKERS:-}" ]]; then
+    for version in 1 2; do
+        test -x "$ROLLOUT_MQTT_BROKERS/mosquitto-v$version"
+        cp "$ROLLOUT_MQTT_BROKERS/mosquitto-v$version" "$target/bin/"
+    done
+    qcc "${flags[@]}" src/trial.c src/mqtt.c src/process.c -lsocket -o "$target/bin/rollout-mqtt"
+fi
 for broken in 0 1; do
     suffix=
     if [[ "$broken" == 1 ]]; then suffix=-broken; fi

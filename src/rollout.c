@@ -619,7 +619,10 @@ static void print_model(const struct search *search)
 
 static enum verdict print_decision(const struct search *search)
 {
-    bool incomplete = search->conflicts || search->budget_skips || search->audit_errors;
+    bool modeled = search->manifest->constrained && search->representatives;
+    unsigned unexecuted = modeled || search->budget_skips ? eligible_orders(search) - search->attempts : 0;
+    bool model_only_block = modeled && unexecuted && !search->verified && !search->inconclusive;
+    bool incomplete = search->conflicts || search->budget_skips || search->audit_errors || model_only_block;
     enum verdict verdict = incomplete ? INCONCLUSIVE :
         search->verified ? VERIFIED : search->inconclusive ? INCONCLUSIVE : BLOCKED;
     printf("{\"event\":\"decision\",\"workload\":\"%s\",\"direction\":\"%s\",\"verdict\":\"%s\","
@@ -627,18 +630,32 @@ static enum verdict print_decision(const struct search *search)
            search->manifest->name, search->direction, verdict_name(verdict), incomplete ? "" : search->verified_order,
            search->verified,
            search->blocked, search->inconclusive, search->pruned);
-    if ((search->manifest->constrained && search->representatives) || search->budget_skips) {
-        unsigned unexecuted = eligible_orders(search) - search->attempts;
+    if (modeled || search->budget_skips) {
         const char *coverage = search->budget_skips || search->audit_errors || search->inconclusive
             ? "incomplete" : unexecuted ? "partial" : "complete";
         const char *scope = "none";
         if (verdict == VERIFIED) {
             scope = "tested_order";
         } else if (verdict == BLOCKED) {
-            scope = unexecuted ? "declared_model" : "all_eligible_orders";
+            scope = "all_eligible_orders";
         }
         printf(",\"scope\":\"%s\",\"coverage\":\"%s\",\"unexecuted\":%u,\"native_trials\":%u,\"audits\":%u",
                scope, coverage, unexecuted, search->attempts, search->audits);
+        if (model_only_block && !search->conflicts && !search->budget_skips && !search->audit_errors) {
+            fputs(",\"reason\":\"untested_orders\"", stdout);
+        }
+        if (incomplete && search->verified) {
+            printf(",\"tested_plan\":\"%s\"", search->verified_order);
+        }
+    } else if (!search->representatives) {
+        unsigned used = 0;
+        bool allowed = true;
+        for (unsigned position = 0; position < search->manifest->component_count; ++position) {
+            unsigned component = search->order[position];
+            allowed &= !(search->model->predecessors[component] & ~used);
+            used |= 1U << component;
+        }
+        printf(",\"scope\":\"tested_order\",\"policy\":\"%s\"", allowed ? "eligible" : "excluded");
     }
     puts("}");
     return verdict;

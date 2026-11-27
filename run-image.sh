@@ -4,6 +4,11 @@ script_dir="$(cd "$(dirname "$0")" && pwd)"
 cd "${1:?Usage: run-image.sh IMAGE_DIRECTORY}"
 
 qemu="${ROLLOUT_QEMU:-qemu-system-x86_64}"
+timeout_seconds="${ROLLOUT_QEMU_TIMEOUT_SECONDS:-360}"
+if [[ ! "$timeout_seconds" =~ ^[1-9][0-9]{0,5}$ ]]; then
+    printf 'ROLLOUT_QEMU_TIMEOUT_SECONDS must be a positive number of seconds.\n' >&2
+    exit 1
+fi
 scratch="$PWD/.rollout-run"
 if ! mkdir "$scratch"; then
     printf 'Cannot reserve the rehearsal directory %s\n' "$scratch" >&2
@@ -19,7 +24,16 @@ stop_emulator() {
     fi
 }
 cleanup() {
+    local status=$? failed
     stop_emulator
+    if (( status != 0 )); then
+        if failed=$(mktemp -d "$PWD/failed-run.XXXXXXXX") && mv "$scratch" "$failed/logs"; then
+            printf 'Rehearsal failed. Logs saved to %s/logs\n' "$failed" >&2
+        else
+            printf 'Rehearsal failed. Logs remain in %s\n' "$scratch" >&2
+        fi
+        return "$status"
+    fi
     rm -f "$scratch/serial.log" "$scratch/serial-clean.log" "$scratch/qemu.log" "$scratch/evidence.log"
     rmdir "$scratch"
 }
@@ -33,7 +47,7 @@ raw="$scratch/serial.log"
     -icount shift=0,sleep=off -no-reboot -snapshot \
     -drive file=disk-qemu.vmdk,format=vmdk,if=ide -kernel ifs.bin > "$scratch/qemu.log" 2>&1 &
 emulator=$!
-for ((attempt = 0; attempt < 240; ++attempt)); do
+for ((attempt = 0; attempt < timeout_seconds; ++attempt)); do
     if grep -q 'ROLLOUT_QEMU_STATUS=[01]' "$raw" || ! kill -0 "$emulator" 2>/dev/null; then
         break
     fi
@@ -48,7 +62,8 @@ if ! grep -qx 'ROLLOUT_QEMU_STATUS=0' "$scratch/evidence.log"; then
     tail -15 "$scratch/qemu.log" >&2
     exit 1
 fi
-PYTHONDONTWRITEBYTECODE=1 python3 "$script_dir/verify-report.py" "$scratch/evidence.log" --require-reviewed >/dev/null
+PYTHONDONTWRITEBYTECODE=1 python3 "$script_dir/verify-report.py" "$scratch/evidence.log" \
+    --require-reviewed --require-provenance >/dev/null
 mv "$scratch/serial.log" "$scratch/serial-clean.log" "$scratch/qemu.log" .
 mv "$scratch/evidence.log" evidence.log
 grep -E '"event":"(decision|search_coverage)"|^ROLLOUT_.*_(END|STATUS)=' evidence.log
