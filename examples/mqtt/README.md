@@ -32,10 +32,12 @@ python3 verify-report.py build/qemu-mqtt/output/evidence.log \
 
 The same Rollout Proof binary runs the fixture suite and the MQTT example. In the MQTT trial, the adapter publishes one retained message, stops the broker so it writes the database, and checks that a subscriber gets the exact original payload after a restart. The plan tries both orders of replacing the broker and switching the subscriber's MQTT protocol. Each candidate has independent scratch data.
 
+To run just this example in the booted guest, use `ROLLOUT_SCRATCH=/data /system/rollout-proof/bin/rollout-proof plan /system/rollout-proof/workloads/mqtt.conf`. Exit 2 is the expected release verdict for the tested downgrade.
+
 ## Read the decision
 
 In the upgrade trials, the newer broker should load a format-3 database and deliver the original message. The rollback trials seed a format-4 database with the newer broker. The older broker should exit with an unsupported-format error. The adapter records both the older broker's exit and the subscriber's missing delivery. Changing subscriber protocol first cannot repair the database.
 
-`saved_db_format` comes from the real database header and `retained_match` comes from MQTT delivery. Check the raw `mqtt` observations in `rollout-report.html` to distinguish a stored-format failure from a transport failure.
+`saved_db_format` comes from the real database header and `retained_match` comes from MQTT delivery. Check the raw `mqtt` observations in `rollout-report.html` to distinguish a stored-format failure from a transport failure. The [captured QNX run](../../evidence/qnx-8.0.0-hardened.txt) includes both verified upgrade orders and both blocked rollback orders.
 
 The [upstream Mosquitto documentation](https://mosquitto.org/man/mosquitto-conf-5.html) describes how the built-in persistence format can change between releases. The [QNX ports build instructions](https://github.com/qnx-ports#build-examples) describe the QNX SDK build environment.

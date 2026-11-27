@@ -4,17 +4,18 @@ Rollout Proof rehearses process upgrades, rollbacks, and recovery on QNX OS 8.0.
 
 ## Verify the recorded QNX run
 
-A clean checkout of source commit [`40c28ea`](https://github.com/dolepee/rollout-proof/commit/40c28ead3fabfbae26375f4a020927d133e54e26) built and passed the full suite on QNX OS 8.0.0 in x86-64 QEMU. The [captured native log](evidence/qnx-8.0.0-reviewed.txt) includes the live crash and recovery, the watchdog workload, the constraint audits, and the original rollback replay.
+A clean source archive at [`162c3fb`](https://github.com/dolepee/rollout-proof/commit/162c3fbe47d2b5286d7fc98f61cea3f3a52ea13c) built and passed the full suite on QNX OS 8.0.0 in x86-64 QEMU. The [captured native log](evidence/qnx-8.0.0-hardened.txt) includes the live crash and recovery, the upstream Mosquitto brokers, the constraint audits, and the original rollback replay.
 
 ```sh
-python3 verify-report.py evidence/qnx-8.0.0-reviewed.txt --require-reviewed --html rollout-report.html
+python3 verify-report.py evidence/qnx-8.0.0-hardened.txt --require-reviewed --require-provenance --html rollout-report.html
 ```
 
 This command verifies the recorded observations and writes a standalone report using Python 3. Use the build steps below to run a fresh rehearsal on QNX.
 
 - **Live recovery.** The old writer accepted record 5. After the format change, the old reader rejected record 6. The same client recovered all eight IDs after a writer crash. The broken retry duplicated record 7.
 - **Watchdog.** The v1 watchdog restarted a v2 worker before it completed a unit. Watchdog-first upgrade and worker-first rollback both passed.
-- **Planner coverage.** Per direction, 84 of the 6,720 policy-eligible orders ran on QNX, including 68 swap audits. The remaining 6,636 orders were unexecuted. The upgrade order passed its own trial. Current runs report that rollback as inconclusive because eligible orders were left untested. A false independence declaration produced two counterexamples and the checker withheld a recommendation.
+- **Mosquitto.** Both tested upgrades preserved the retained message. Mosquitto 1.5.5 rejected the format-4 database written by 1.5.6, so both rollback orders were blocked.
+- **Planner coverage.** Per direction, 84 of the 6,720 policy-eligible orders ran on QNX, including 68 swap audits. The remaining 6,636 orders were unexecuted. The upgrade order passed its own trial. Rollback was inconclusive because eligible orders were left untested. A false independence declaration produced two counterexamples and the checker withheld a recommendation.
 
 ## Build and run in QEMU
 
