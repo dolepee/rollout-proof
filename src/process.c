@@ -55,6 +55,22 @@ int wait_for_process(pid_t child)
     return result == child ? child_status(status) : -1;
 }
 
+int run_child(char *const argv[], FILE *output)
+{
+    pid_t child = fork();
+    if (child < 0) {
+        return -1;
+    }
+    if (child == 0) {
+        if (output && dup2(fileno(output), STDOUT_FILENO) == -1) {
+            _exit(126);
+        }
+        execv(argv[0], argv);
+        _exit(127);
+    }
+    return wait_for_process(child);
+}
+
 int run_program(char *const argv[], FILE *output, unsigned timeout_seconds)
 {
     struct timespec started;

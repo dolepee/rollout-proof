@@ -18,6 +18,7 @@ qcc "${flags[@]}" src/trial.c src/parcel.c src/process.c -o "$target/bin/rollout
 qcc "${flags[@]}" src/trial.c src/spooler.c src/process.c -o "$target/bin/rollout-spooler"
 qcc "${flags[@]}" -DEXPANDED_PIPELINE src/trial.c src/spooler.c src/spool_pipeline.c src/process.c \
     -o "$target/bin/rollout-pipeline"
+qcc "${flags[@]}" src/trial.c src/watchdog.c src/process.c -o "$target/bin/rollout-watchdog"
 for broken in 0 1; do
     suffix=
     if [[ "$broken" == 1 ]]; then suffix=-broken; fi
@@ -30,6 +31,10 @@ for version in 1 2; do
     qcc "${flags[@]}" -DREADER_VERSION="$version" src/spool_worker.c -o "$target/bin/spool-reader-v$version"
     qcc "${flags[@]}" -DINDEXER_VERSION="$version" src/spool_worker.c -o "$target/bin/spool-indexer-v$version"
     qcc "${flags[@]}" -DSTAGE_VERSION="$version" src/spool_stage.c -o "$target/bin/spool-stage-v$version"
+    qcc "${flags[@]}" -DHEARTBEAT_WORKER -DHEARTBEAT_VERSION="$version" src/heartbeat.c src/process.c \
+        -o "$target/bin/heartbeat-worker-v$version"
+    qcc "${flags[@]}" -DHEARTBEAT_VERSION="$version" src/heartbeat.c src/process.c \
+        -o "$target/bin/heartbeat-watchdog-v$version"
     qcc "${flags[@]}" -DWRITER_VERSION="$version" src/live_writer.c src/process.c \
         "$sqlite" -lz -lm -o "$target/bin/live-writer-v$version"
     qcc "${flags[@]}" -DREADER_VERSION="$version" src/live_reader.c \

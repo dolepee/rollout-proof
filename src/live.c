@@ -53,9 +53,12 @@ static int writer_events = -1;
 static int jobs = -1, replies = -1;
 static pid_t client;
 static int issued, acknowledged, reply_errors, lost_replies, observed_commits, retried_id;
+static int forced_crashes;
 static int committed_while_pending;
 static int old_writer_rollback_ack;
 static pid_t writer_before_gate;
+static bool checkpoint_tested;
+static bool gate_switched_in_place;
 static long retry_us;
 
 static bool open_pipe(int descriptors[2])
@@ -258,6 +261,7 @@ static bool retry_after_crash(int version, int next_pause, bool deduplicate)
         return false;
     }
     committed_while_pending = before.seen[pending];
+    ++forced_crashes;
     observed_commits += committed_while_pending == 1;
     // The writer never sent a reply after the commit hook. Its channel disappeared with the process.
     lost_replies += reply.error == ESRCH;
@@ -306,8 +310,13 @@ bool replace_component(const char *name, int version)
             return false;
         }
         old_writer_rollback_ack = acknowledged > prior_ack ? issued : 0;
+        checkpoint_tested = true;
         writer_before_gate = writer.pid;
-        return complete_request(LIVE_ENABLE_FORMAT_2, 0) && next_request();
+        if (!complete_request(LIVE_ENABLE_FORMAT_2, 0) || !next_request()) {
+            return false;
+        }
+        gate_switched_in_place = writer_before_gate == writer.pid;
+        return true;
     }
     if (strcmp(name, "recover") == 0 && issued == 6) {
         return retry_after_crash(2, 0, !LIVE_BROKEN) && next_request();
@@ -322,16 +331,16 @@ bool observe_workload(unsigned step)
     if (!read_ledger(&observed) || !probe_reader(1, &old) || !probe_reader(2, &current)) {
         return false;
     }
-    bool after_gate = step >= 2;
-    bool phase_ok = current.status == 0 && current.rows == observed.rows && acknowledged == issued &&
-        (after_gate
-         ? old.status == LIVE_UNSUPPORTED_FORMAT && old.unsupported == 6 && old.rows == 5 &&
-             observed.first_format_2 == 6 && old_writer_rollback_ack == 5
-         : old.status == 0 && old.rows == issued && observed.first_format_2 == 0) &&
-        (step != 1 || (observed_commits == 1 && lost_replies == 1 && retried_id == 3)) &&
-        (step != 2 || writer_before_gate == writer.pid) &&
-        (step != 3 || (observed_commits == 2 && lost_replies == 2 && retried_id == 7));
-    observe(step, "phase_ok", phase_ok);
+    bool old_reader_agrees = observed.first_format_2
+        ? old.status == LIVE_UNSUPPORTED_FORMAT && old.unsupported == observed.first_format_2 &&
+            old.rows == observed.first_format_2 - 1
+        : old.status == 0 && old.rows == observed.rows;
+    observe(step, "unacknowledged_requests", issued - acknowledged);
+    observe(step, "crash_observation_errors", observed_commits != forced_crashes || lost_replies != forced_crashes);
+    observe(step, "reader_observation_errors",
+            current.status != 0 || current.rows != observed.rows || !old_reader_agrees);
+    observe(step, "checkpoint_errors", checkpoint_tested &&
+            (!old_writer_rollback_ack || !gate_switched_in_place || !observed.first_format_2));
     observe(step, "records_expected", issued);
     observe(step, "records_committed", observed.rows);
     observe(step, "duplicate_records", observed.duplicates);

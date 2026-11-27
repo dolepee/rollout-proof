@@ -42,7 +42,8 @@ static int run_stage(const char *binaries, enum artifact stage, char *input, cha
         return -1;
     }
     char *argv[] = {path, (char *)names[stage], input, output, import, NULL};
-    return run_program(argv, NULL, 3);
+    // The checker bounds the whole adapter trial, including these children.
+    return run_child(argv, NULL);
 }
 
 static bool files_match(const char *source, const char *copy)

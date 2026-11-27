@@ -11,6 +11,7 @@ BASE_REHEARSALS = {("PLAN", "parcel"), ("PLAN", "spooler"), ("REPLAY", "spooler"
 EXPANDED_REHEARSALS = BASE_REHEARSALS | {
     ("REPLAY", "live"), ("REPLAY", "live-broken"), ("PLAN", "pipeline"), ("PLAN", "pipeline-unsafe")
 }
+REVIEWED_REHEARSALS = EXPANDED_REHEARSALS | {("PLAN", "watchdog")}
 PIPELINE_COMPONENTS = ("reader", "indexer", "writer", "restore", "archive", "ingest", "export", "audit")
 
 
@@ -19,7 +20,7 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def read_report(path, require_expanded=False):
+def read_report(path, require_expanded=False, require_reviewed=False):
     current = None
     reports = {}
     final = False
@@ -43,8 +44,12 @@ def read_report(path, require_expanded=False):
             require(current is None and not final, "Unexpected final status marker")
             final = True
     require(final and current is None, "QNX guest did not finish the complete rehearsal")
-    require(set(reports) == EXPANDED_REHEARSALS or (not require_expanded and set(reports) == BASE_REHEARSALS),
-            "QNX evidence is missing a required rehearsal")
+    allowed = [REVIEWED_REHEARSALS]
+    if not require_reviewed:
+        allowed.append(EXPANDED_REHEARSALS)
+        if not require_expanded:
+            allowed.append(BASE_REHEARSALS)
+    require(set(reports) in allowed, "QNX evidence is missing a required rehearsal")
     return reports
 
 
@@ -187,7 +192,32 @@ def verify(reports):
     require(retained == repeated, "Explicit replay differed from the plan's rollback evidence")
     if ("REPLAY", "live") in reports:
         verify_live(reports["REPLAY", "live"], reports["REPLAY", "live-broken"])
-        verify_pipeline(reports["PLAN", "pipeline"], reports["PLAN", "pipeline-unsafe"])
+        verify_pipeline(reports["PLAN", "pipeline"], reports["PLAN", "pipeline-unsafe"],
+                        reviewed=("PLAN", "watchdog") in reports)
+    if ("PLAN", "watchdog") in reports:
+        verify_watchdog(reports["PLAN", "watchdog"])
+
+
+def verify_watchdog(watchdog):
+    require(watchdog["status"] == 0, "The watchdog workload should support both release directions")
+    orders = {"worker,watchdog", "watchdog,worker"}
+    for direction, safe_order, unsafe_order, initial_version in (
+        ("upgrade", "watchdog,worker", "worker,watchdog", 1),
+        ("rollback", "worker,watchdog", "watchdog,worker", 2),
+    ):
+        verify_coverage(watchdog, direction, orders)
+        decision(watchdog, direction, "verified", safe_order, 1, 1)
+        for order in orders:
+            step(watchdog, direction, order, 0, "verified", worker_version=initial_version,
+                 watchdog_version=initial_version, units_processed=1, acks=1, restarts=0, kills=0)
+            step(watchdog, direction, order, 2, "verified", worker_version=3 - initial_version,
+                 watchdog_version=3 - initial_version, units_processed=1, acks=1, restarts=0, kills=0)
+        step(watchdog, direction, safe_order, 1, "verified", worker_version=1, watchdog_version=2,
+             units_processed=1, acks=1, duplicate_units=0, missing_units=0, restarts=0, kills=0)
+        rejected = step(watchdog, direction, unsafe_order, 1, "blocked", worker_version=2, watchdog_version=1,
+                        units_processed=0, acks=0, duplicate_units=0, missing_units=1, restarts=1, kills=2)
+        require(0 < rejected["ignored_heartbeats"] < rejected["heartbeats"],
+                "The old watchdog must observe and reject real heartbeats before restarting")
 
 
 def verify_live(live, broken):
@@ -234,23 +264,29 @@ def model_orders(before, independent):
         if all(positions[first] < positions[second] for first, second in before):
             eligible.add(order)
     unseen = eligible.copy()
-    representatives = set()
+    representatives = {}
     ranking = {component: index for index, component in enumerate(PIPELINE_COMPONENTS)}
+    def rank(order):
+        return tuple(ranking[component] for component in order)
+
     while unseen:
-        origin = min(unseen, key=lambda order: tuple(ranking[component] for component in order))
-        representatives.add(origin)
+        origin = min(unseen, key=rank)
+        end = origin
         unseen.remove(origin)
         reachable = [origin]
         while reachable:
-            for _, alternative in swaps(reachable.pop(), independent):
+            member = reachable.pop()
+            end = max(end, member, key=rank)
+            for _, alternative in swaps(member, independent):
                 require(alternative in eligible, "Commutation violates a hard constraint")
                 if alternative in unseen:
                     unseen.remove(alternative)
                     reachable.append(alternative)
+        representatives[origin] = end
     return len(eligible), representatives
 
 
-def verify_model(report, direction, expected_verdict):
+def verify_model(report, direction, expected_verdict, reviewed):
     rows = [row for row in report["events"] if row.get("direction") == direction]
     requirements = one(report, "rehearsal")["expected"]
     edges = [row for row in rows if row["event"] == "constraint"]
@@ -265,15 +301,22 @@ def verify_model(report, direction, expected_verdict):
     for row in rows:
         if row["event"] == "step":
             steps[row["order"]].append(row)
-    require({tuple(row["order"].split(",")) for row in trials} == representatives and
+    require({tuple(row["order"].split(",")) for row in trials} == representatives.keys() and
             len(trials) == len(representatives), "Native trials skipped or repeated a representative")
     require(set(steps) == {row["order"] for row in trials} | {row["alternate"] for row in audited},
             "Native observations have no matching planner trial")
     outcomes = {order: verdict_from_steps(observed, order, requirements) for order, observed in steps.items()}
     require(all(row["verdict"] == outcomes[row["order"]] for row in trials), "Planner trial verdict disagrees")
-    expected_audits = {(",".join(order), left, ",".join(alternate))
-                       for order in representatives for left, alternate in swaps(order, independent)}
-    require({(row["order"], row["left"], row["alternate"]) for row in audited} == expected_audits and
+    expected_audits = set()
+    for order, end in representatives.items():
+        adjacent = dict(swaps(order, independent))
+        original = ",".join(order)
+        expected_audits.update((original, left, ",".join(alternate), "adjacent")
+                               for left, alternate in adjacent.items())
+        if reviewed and end != order and end not in adjacent.values():
+            expected_audits.add((original, 0, ",".join(end), "class_reverse"))
+    require({(row["order"], row["left"], row["alternate"], row.get("method", "adjacent"))
+             for row in audited} == expected_audits and
             len(audited) == len(expected_audits), "Missing or repeated native swap audit")
     conflicts = []
     for row in audited:
@@ -289,6 +332,9 @@ def verify_model(report, direction, expected_verdict):
              coverage["audits"], coverage["counterexamples"], coverage["audit_errors"], coverage["budget_skips"]) ==
             (40320, eligible, len(trials), len(trials) + len(audited), len(audited), len(conflicts), 0, 0) and
             coverage["native_trials"] <= coverage["budget"] == 200, "Incorrect planner coverage or trial budget")
+    if reviewed:
+        require(coverage["unexecuted"] == eligible - coverage["native_trials"],
+                "Incorrect count of orders without native trials")
     counts = Counter(row["verdict"] for row in trials)
     expected_plan = next((row["order"] for row in trials if row["verdict"] == "verified"), "")
     independently_assessed = "inconclusive" if conflicts else "verified" if expected_plan else "blocked"
@@ -298,13 +344,13 @@ def verify_model(report, direction, expected_verdict):
     return conflicts
 
 
-def verify_pipeline(pipeline, unsafe):
+def verify_pipeline(pipeline, unsafe, reviewed=False):
     require((pipeline["status"], unsafe["status"]) == (2, 3),
             "Expected blocked pipeline rollback and a withheld plan for the false independence claim")
-    verify_model(pipeline, "upgrade", "verified")
-    verify_model(pipeline, "rollback", "blocked")
-    conflicts = verify_model(unsafe, "upgrade", "inconclusive")
-    verify_model(unsafe, "rollback", "blocked")
+    verify_model(pipeline, "upgrade", "verified", reviewed)
+    verify_model(pipeline, "rollback", "blocked", reviewed)
+    conflicts = verify_model(unsafe, "upgrade", "inconclusive", reviewed)
+    verify_model(unsafe, "rollback", "blocked", reviewed)
     require(any(row["original"] == "verified" and row["observed"] == "blocked" and
                 any(item["order"] == row["alternate"] and item["step"] == row["left"] and
                     item["component"] == "archive" and item["observed"]["restore_exit"] == 3 and
@@ -318,9 +364,10 @@ def main():
     parser.add_argument("evidence", type=Path)
     parser.add_argument("--html", type=Path, help="write a standalone HTML report after verification")
     parser.add_argument("--require-expanded", action="store_true", help="require the expanded rehearsal suite")
+    parser.add_argument("--require-reviewed", action="store_true", help="require the watchdog and expanded audit suite")
     args = parser.parse_args()
     try:
-        reports = read_report(args.evidence, args.require_expanded)
+        reports = read_report(args.evidence, args.require_expanded, args.require_reviewed)
         verify(reports)
         if args.html:
             from report_html import render
@@ -332,7 +379,9 @@ def main():
     print("PASS: skipped orders cite native failures on the same ordered prefix.")
     if ("REPLAY", "live") in reports:
         print("PASS: live rollback worked before record 6. Crash/retry recovered all eight IDs; broken retry duplicated ID 7.")
-        print("PASS: constrained eight-component search and all adjacent-swap audits checked; false independence withheld a plan.")
+        print("PASS: constrained eight-component search and swap audits checked; false independence withheld a plan.")
+    if ("PLAN", "watchdog") in reports:
+        print("PASS: v1 watchdog restarted the v2 worker before completion; watchdog-first upgrade and worker-first rollback passed.")
 
 
 if __name__ == "__main__":

@@ -55,22 +55,6 @@ bool replace_component(const char *name, int version)
     return true;
 }
 
-static int invoke(char *const arguments[], FILE *output)
-{
-    pid_t child = fork();
-    if (child < 0) {
-        return -1;
-    }
-    if (child == 0) {
-        if (output && dup2(fileno(output), STDOUT_FILENO) == -1) {
-            _exit(126);
-        }
-        execv(arguments[0], arguments);
-        _exit(127);
-    }
-    return wait_for_process(child);
-}
-
 struct retained {
     int stored;
     int format_2;
@@ -137,7 +121,7 @@ static bool capture_reads(char *const args[], int version, const struct retained
     if (!output) {
         return false;
     }
-    *status = invoke(args, output);
+    *status = run_child(args, output);
     bool complete = read_worker_output(output, reads);
     fclose(output);
     if (!complete) {
@@ -196,7 +180,7 @@ bool observe_workload(unsigned step)
     ++next_record;
     snprintf(id, sizeof(id), "%d", next_record);
     char *write_record[] = {writer, spool_path, id, NULL};
-    if (invoke(write_record, NULL) != 0) {
+    if (run_child(write_record, NULL) != 0) {
         return false;
     }
     struct retained retained = {0};

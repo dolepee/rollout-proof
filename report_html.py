@@ -77,6 +77,17 @@ def expanded_sections(reports):
     duplicate = events(broken, "step", component="recover")[0]["observed"]
     examples = events(unsafe, "commutation_audit", result="counterexample")
     example = next(row for row in examples if row["original"] == "verified" and row["observed"] == "blocked")
+    watchdog_section = ""
+    if ("PLAN", "watchdog") in reports:
+        watchdog = reports["PLAN", "watchdog"]
+        rejected = events(watchdog, "step", direction="upgrade", order="worker,watchdog", step=1)[0]["observed"]
+        watchdog_section = f"""
+  <section aria-labelledby="watchdog-heading">
+    <h2 id="watchdog-heading">Independent workload · Watchdog and worker</h2>
+    <p>The v1 watchdog discarded {safe(rejected["ignored_heartbeats"])} fast heartbeats and restarted the v2 worker
+    before completion. The separate unit ledger was empty. Upgrading the watchdog first allowed the same unit to
+    finish exactly once. Rolling back the worker first also passed.</p>
+  </section>"""
     coverage_rows = ""
     for row in events(pipeline, "search_coverage"):
         direction = row["direction"]
@@ -85,6 +96,7 @@ def expanded_sections(reports):
             f'<tr><th scope="row">{safe(direction.title())}</th>'
             f'<td>{row["eligible"]:,} of {row["permutations"]:,}</td>'
             f'<td>{safe(row["representatives"])}</td><td>{safe(row["native_trials"])}</td>'
+            f'<td>{row.get("unexecuted", row["eligible"] - row["native_trials"]):,}</td>'
             f'<td><span class="status {safe(verdict["verdict"])}">{safe(verdict["verdict"].title())}</span></td></tr>'
         )
     plan = decision(pipeline, "upgrade")["plan"]
@@ -100,12 +112,16 @@ def expanded_sections(reports):
     </ol>
     <p>The broken retry acknowledged the same requests but stored record {safe(duplicate["first_duplicate"])} twice.</p>
   </section>
+  {watchdog_section}
   <section id="planner" aria-labelledby="planner-heading">
     <h2 id="planner-heading">Eight-component release search</h2>
     <table><thead><tr><th scope="col">Direction</th><th scope="col">Allowed by policy</th>
-    <th scope="col">Representative orders</th><th scope="col">Native runs with audits</th><th scope="col">Verdict</th></tr></thead>
+    <th scope="col">Representative orders</th><th scope="col">Native runs with audits</th>
+    <th scope="col">Eligible orders without a trial</th><th scope="col">Verdict</th></tr></thead>
     <tbody>{coverage_rows}</tbody></table>
     <p>Verified upgrade <code>{safe(order_text(plan))}</code></p>
+    <p>The upgrade verdict uses its recorded native run. Rollback coverage depends on the declared independence.
+    The audited orders are a sample of the eligible orders.</p>
     <details>
       <summary>See the false independence claim</summary>
       <p><code>{safe(order_text(example["order"]))}</code> passed. The adjacent swap

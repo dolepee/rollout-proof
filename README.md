@@ -10,12 +10,12 @@ Use a licensed QNX SDP 8.0 installation with the QNX SQLite Database package on 
 . "$HOME/qnx800/qnxsdp-env.sh"
 bash build-image.sh
 bash run-image.sh build/qemu/output
-python3 verify-report.py build/qemu/output/evidence.log --require-expanded --html rollout-report.html
+python3 verify-report.py build/qemu/output/evidence.log --require-reviewed --html rollout-report.html
 ```
 
 When QEMU runs on a separate host, copy all three image files (`ifs.bin`, `disk-qemu`, and `disk-qemu.vmdk`) together to that host and point `run-image.sh` at their directory. Set `ROLLOUT_QEMU` to the emulator path if it is outside `PATH`. The source package requires your own licensed SDK and target build.
 
-The QNX boot runs the original parcel and spooler controls, the live spool and its broken retry, and both eight-component planner models with the same `rollout-proof` binary. The verifier recomputes stage verdicts and planner coverage from the evidence.
+The QNX boot runs the original parcel and spooler controls, the live spool and its broken retry, the independent watchdog workload, and both eight-component planner models with the same `rollout-proof` binary. The verifier recomputes stage verdicts and planner coverage from the evidence.
 
 The runner reserves the image directory while its QEMU session is active. A failed or interrupted run leaves the last complete evidence log available. Check the runner exit status before treating a log as a new result.
 
@@ -28,6 +28,7 @@ In a QNX guest with the binaries and workload manifests installed, run:
 /system/rollout-proof/bin/rollout-proof plan /system/rollout-proof/workloads/spooler.conf
 /system/rollout-proof/bin/rollout-proof verify /system/rollout-proof/workloads/spooler.conf rollback writer reader indexer
 /system/rollout-proof/bin/rollout-proof plan /system/rollout-proof/workloads/pipeline.conf
+/system/rollout-proof/bin/rollout-proof plan /system/rollout-proof/workloads/watchdog.conf
 ROLLOUT_SCRATCH=/data /system/rollout-proof/bin/rollout-proof verify /system/rollout-proof/workloads/live.conf upgrade handoff activate recover
 ```
 
@@ -41,6 +42,7 @@ ROLLOUT_SCRATCH=/data /system/rollout-proof/bin/rollout-proof verify /system/rol
 | Log spooler | Versioned writers append records. Readers decode them, while a separate indexer builds an on-disk ID-to-offset index. The observer checks actual index offsets against the records they locate. | Upgrade the reader and indexer in either order, then the writer. Rule out all six rollback orders after a format-2 record is retained. |
 | Live SQLite spool | One client sends numbered requests over QNX IPC. SQLite transactions survive two writer process interruptions on the QNX data partition. Old and new reader binaries reopen the same data. An independent query checks every committed ID and payload. | Restoring v1 still works at record 5. The v1 reader rejects record 6 after activating format 2. Rolling forward and retrying record 7 completes with exactly eight unique records. The broken retry stores ID 7 twice. |
 | Eight-component spool pipeline | The original reader, indexer, and writer run alongside an archiver, restorer, exporter, importer, and auditor. The observer compares restored and imported data byte for byte with the original spool. | Find a working upgrade and block rollback under the declared policy. Withhold a recommendation when a native adjacent swap falsifies a claimed independence relationship. |
+| Watchdog and worker | Saint specified an independent workload with two timer cadences, a supervisor restart, and an exactly-once completion contract. The worker sends QNX timer pulses. The adapter compares acknowledgments and restart counts against completions in a separate ledger. | The v1 watchdog has a 200 ms minimum inter-pulse interval and treats consecutive 50 ms heartbeats as noise. It restarts the v2 worker before it completes. Upgrade the watchdog first and roll back the worker first. |
 
 The spooler resets its scratch state between candidate orders and retains it between steps of each order. For the writer-first rollback, the old writer appends format 1 and all records remain readable. Replacing the reader with v1 then fails on retained record 1, still in format 2. The index remains valid at that step. During upgrade, updating the writer while only the reader has been upgraded fails independently on the old indexer, even though the reader still reads the new record.
 
@@ -56,9 +58,13 @@ The checker invokes a fresh adapter for each candidate with `upgrade` or `rollba
 
 Declare the components before their constraints. `before upgrade A B` requires A to be upgraded before B. `commute rollback A B` asserts that adjacent replacements of A and B during rollback can exchange places without changing whether the trial passes. Upgrade and rollback declarations are independent. The planner rejects cycles and commute declarations for pairs ordered by a precedence chain.
 
-The planner searches one representative of each class of orders generated by declared adjacent swaps. It runs the representative and directly audits every permitted adjacent swap from it. The evidence records unconstrained permutations, policy-eligible orders, representatives, native runs and audits, and any pairs whose trial outcomes disagree. Disagreement, missing audit evidence, or exhaustion of the per-direction `budget` with work remaining returns exit 3 and withholds the affected plan. The default budget is 200 adapter invocations. `verify` directly runs an explicit order and can diagnose a counterexample outside the manifest's planning policy. A manifest can use constraint planning or deterministic prefix pruning.
+The planner searches one representative of each class of orders reachable by declared adjacent swaps. Independence is pairwise. Declaring that A commutes with B and B commutes with C leaves the relative order of A and C significant. The checker audits each permitted adjacent swap from the representative and also runs the last order in the class if it has not run it already. The evidence records permutations, policy-eligible orders, representatives, native trials, eligible orders without a trial, and audit disagreements.
 
-Verdicts apply to the tested inputs, selected versions, and declared policy. Adjacent swap audits can falsify an independence claim in covered histories. Other histories remain subject to the declaration. The live spool verifies process-crash recovery and same-ID retry on the QNX guest. It does not simulate power loss or measure production interruption bounds.
+Disagreement, missing audit evidence, or exhaustion of the per-direction `budget` with work remaining returns exit 3 and withholds the affected plan. The default budget is 200 adapter invocations. `verify` directly runs an explicit order and can diagnose a counterexample outside the manifest's planning policy. A manifest can use constraint planning or deterministic prefix pruning.
+
+Verdicts apply to the tested inputs, selected versions, and declared policy. A verified order has its own native run. The audits sample the alternatives. A rollback block that relies on equivalence applies under the declared assumptions unless all eligible orders were run. The live spool verifies process-crash recovery and same-ID retry on the QNX guest. Its timing describes the test guest.
+
+Run `python3 tests/test-planner.py` on a host with a C compiler to reproduce the four-component review case where every adjacent swap passes but the last order in the class fails. The test also checks that pairwise independence leaves an undeclared pair ordered.
 
 ## Inspect the committed QNX run
 

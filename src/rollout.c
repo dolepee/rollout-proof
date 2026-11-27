@@ -431,33 +431,80 @@ static bool reserve_trial(struct search *search)
     return true;
 }
 
+static void audit_commutation(struct search *search, const char *order, enum verdict original, unsigned left)
+{
+    if (!reserve_trial(search)) {
+        return;
+    }
+    char alternate[MAX_COMPONENTS * NAME_SIZE];
+    describe_order(search->manifest, search->order, search->manifest->component_count, alternate);
+    struct rejection rejection = {0};
+    enum verdict tested = run_trial(search, alternate, &rejection);
+    ++search->audits;
+    bool incomplete = tested == INCONCLUSIVE || original == INCONCLUSIVE;
+    bool conflict = !incomplete && tested != original;
+    search->audit_errors += incomplete;
+    search->conflicts += conflict;
+    printf("{\"event\":\"commutation_audit\",\"workload\":\"%s\",\"direction\":\"%s\","
+           "\"order\":\"%s\",\"alternate\":\"%s\",\"method\":\"%s\",\"left\":%u,\"original\":\"%s\","
+           "\"observed\":\"%s\",\"result\":\"%s\"}\n",
+           search->manifest->name, search->direction, order, alternate, left ? "adjacent" : "class_reverse",
+           left, verdict_name(original), verdict_name(tested),
+           incomplete ? "inconclusive" : conflict ? "counterexample" : "agreed");
+}
+
+static void reverse_representative(const struct search *search, unsigned alternate[])
+{
+    unsigned count = search->manifest->component_count;
+    unsigned predecessors[MAX_COMPONENTS] = {0};
+    for (unsigned index = 0; index < count; ++index) {
+        unsigned component = search->order[index];
+        for (unsigned earlier = 0; earlier < index; ++earlier) {
+            unsigned other = 1U << search->order[earlier];
+            if (!(search->model->commutes[component] & other)) {
+                predecessors[component] |= other;
+            }
+        }
+    }
+    // All noncommuting pairs keep their original order. Take the last order in that class.
+    unsigned used = 0;
+    for (unsigned position = 0; position < count; ++position) {
+        for (unsigned candidate = count; candidate-- > 0;) {
+            unsigned move = 1U << candidate;
+            if (!(used & move) && !(predecessors[candidate] & ~used)) {
+                alternate[position] = candidate;
+                used |= move;
+                break;
+            }
+        }
+    }
+}
+
 static void audit_commutations(struct search *search, const char *order, enum verdict original)
 {
     unsigned count = search->manifest->component_count;
+    unsigned alternate[MAX_COMPONENTS] = {0};
+    reverse_representative(search, alternate);
+    bool reverse_tested = memcmp(search->order, alternate, count * sizeof(alternate[0])) == 0;
     for (unsigned left = 0; left + 1 < count; ++left) {
         unsigned first = search->order[left];
         unsigned second = search->order[left + 1];
-        if (!(search->model->commutes[first] & (1U << second)) || !reserve_trial(search)) {
+        if (!(search->model->commutes[first] & (1U << second))) {
             continue;
         }
         search->order[left] = second;
         search->order[left + 1] = first;
-        char alternate[MAX_COMPONENTS * NAME_SIZE];
-        describe_order(search->manifest, search->order, count, alternate);
-        struct rejection rejection = {0};
-        enum verdict tested = run_trial(search, alternate, &rejection);
+        reverse_tested |= memcmp(search->order, alternate, count * sizeof(alternate[0])) == 0;
+        audit_commutation(search, order, original, left + 1);
         search->order[left] = first;
         search->order[left + 1] = second;
-        ++search->audits;
-        bool incomplete = tested == INCONCLUSIVE || original == INCONCLUSIVE;
-        bool conflict = !incomplete && tested != original;
-        search->audit_errors += incomplete;
-        search->conflicts += conflict;
-        printf("{\"event\":\"commutation_audit\",\"workload\":\"%s\",\"direction\":\"%s\","
-               "\"order\":\"%s\",\"alternate\":\"%s\",\"left\":%u,\"original\":\"%s\","
-               "\"observed\":\"%s\",\"result\":\"%s\"}\n",
-               search->manifest->name, search->direction, order, alternate, left + 1, verdict_name(original),
-               verdict_name(tested), incomplete ? "inconclusive" : conflict ? "counterexample" : "agreed");
+    }
+    if (!reverse_tested) {
+        unsigned saved[MAX_COMPONENTS];
+        memcpy(saved, search->order, sizeof(saved));
+        memcpy(search->order, alternate, sizeof(alternate));
+        audit_commutation(search, order, original, 0);
+        memcpy(search->order, saved, sizeof(saved));
     }
 }
 
@@ -559,11 +606,14 @@ static void print_model(const struct search *search)
             }
         }
     }
+    unsigned eligible = eligible_orders(search);
     printf("{\"event\":\"search_coverage\",\"workload\":\"%s\",\"direction\":\"%s\","
            "\"permutations\":%u,\"eligible\":%u,\"representatives\":%u,\"native_trials\":%u,"
-           "\"audits\":%u,\"audit_errors\":%u,\"counterexamples\":%u,\"budget\":%u,\"budget_skips\":%u}\n",
-           search->manifest->name, search->direction, possible, eligible_orders(search), search->representatives,
-           search->attempts, search->audits, search->audit_errors, search->conflicts, search->manifest->budget,
+           "\"unexecuted\":%u,\"audits\":%u,\"audit_errors\":%u,\"counterexamples\":%u,"
+           "\"budget\":%u,\"budget_skips\":%u}\n",
+           search->manifest->name, search->direction, possible, eligible, search->representatives,
+           search->attempts, eligible - search->attempts,
+           search->audits, search->audit_errors, search->conflicts, search->manifest->budget,
            search->budget_skips);
 }
 

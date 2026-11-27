@@ -30,6 +30,10 @@ printf 'ROLLOUT_REPLAY_BEGIN=live-broken\n'
 ROLLOUT_SCRATCH=/data "$checker" verify "$base/workloads/live-broken.conf" upgrade handoff activate recover
 broken=$?
 printf 'ROLLOUT_REPLAY_END=live-broken:%s\n' "$broken"
+printf 'ROLLOUT_PLAN_BEGIN=watchdog\n'
+"$checker" plan "$base/workloads/watchdog.conf"
+watchdog=$?
+printf 'ROLLOUT_PLAN_END=watchdog:%s\n' "$watchdog"
 printf 'ROLLOUT_PLAN_BEGIN=pipeline\n'
 "$checker" plan "$base/workloads/pipeline.conf"
 pipeline=$?
@@ -39,7 +43,8 @@ printf 'ROLLOUT_PLAN_BEGIN=pipeline-unsafe\n'
 unsafe=$?
 printf 'ROLLOUT_PLAN_END=pipeline-unsafe:%s\n' "$unsafe"
 if [ "$parcel" -eq 0 ] && [ "$spooler" -eq 2 ] && [ "$replay" -eq 2 ] &&
-   [ "$live" -eq 0 ] && [ "$broken" -eq 2 ] && [ "$pipeline" -eq 2 ] && [ "$unsafe" -eq 3 ]; then
+   [ "$live" -eq 0 ] && [ "$broken" -eq 2 ] && [ "$watchdog" -eq 0 ] &&
+   [ "$pipeline" -eq 2 ] && [ "$unsafe" -eq 3 ]; then
     printf 'ROLLOUT_QEMU_STATUS=0\n'
 else
     printf 'ROLLOUT_QEMU_STATUS=1\n'
