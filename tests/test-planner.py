@@ -32,8 +32,8 @@ step=0
 for component do
     step=$((step + 1))
     ok=1
-    if [ "$step" -eq 4 ] && [ "$order" = 'upgrade d c b a' ]; then
-        ok=0
+    if [ "$step" -eq "$#" ]; then
+        case "$order" in 'upgrade d c b a'|'upgrade a c e b d') ok=0 ;; esac
     fi
     printf '%s ok %s\n' "$step" "$ok"
 done
@@ -63,6 +63,18 @@ done
         self.assertEqual((coverage["native_trials"], coverage["unexecuted"]), (5, 19))
         decision, = [row for row in events if row["event"] == "decision"]
         self.assertEqual((decision["verdict"], decision["plan"]), ("inconclusive", ""))
+
+    def test_verified_order_explicitly_reports_partial_coverage(self):
+        status, events = self.plan("abcde", list(itertools.combinations("abcde", 2)))
+        self.assertEqual(status, 0)
+        decision, = [row for row in events if row["event"] == "decision"]
+        self.assertEqual((decision["verdict"], decision["plan"], decision["scope"], decision["coverage"],
+                          decision["unexecuted"], decision["audits"]),
+                         ("verified", "a,b,c,d,e", "tested_order", "partial", 114, 5))
+        replay = subprocess.run([
+            str(self.checker), "verify", str(self.root / "workload.conf"), "upgrade", "a", "c", "e", "b", "d",
+        ], text=True, capture_output=True)
+        self.assertEqual(replay.returncode, 2)
 
     def test_independence_does_not_imply_transitive_independence(self):
         status, events = self.plan("abc", [("a", "b"), ("b", "c")])

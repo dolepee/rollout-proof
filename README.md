@@ -62,9 +62,9 @@ The planner searches one representative of each class of orders reachable by dec
 
 Disagreement, missing audit evidence, or exhaustion of the per-direction `budget` with work remaining returns exit 3 and withholds the affected plan. The default budget is 200 adapter invocations. `verify` directly runs an explicit order and can diagnose a counterexample outside the manifest's planning policy. A manifest can use constraint planning or deterministic prefix pruning.
 
-Verdicts apply to the tested inputs, selected versions, and declared policy. A verified order has its own native run. The audits sample the alternatives. A rollback block that relies on equivalence applies under the declared assumptions unless all eligible orders were run. The live spool verifies process-crash recovery and same-ID retry on the QNX guest. Its timing describes the test guest.
+Verdicts apply to the tested inputs, selected versions, and declared policy. A verified order has its own native run. A rollback block that relies on equivalence applies under the declared assumptions unless all eligible orders were run. The decision carries its scope, coverage and counts so callers can distinguish a tested order from a result over the entire eligible set. The live spool verifies process-crash recovery and same-ID retry on the QNX guest. Its timing describes the test guest.
 
-Run `python3 tests/test-planner.py` on a host with a C compiler to reproduce the four-component review case where every adjacent swap passes but the last order in the class fails. The test also checks that pairwise independence leaves an undeclared pair ordered.
+Run `python3 tests/test-planner.py` on a host with a C compiler to reproduce the four-component review case where every adjacent swap passes but the last order in the class fails. The tests also check a five-component case where an untested order fails and the decision marks its coverage as partial.
 
 ## Inspect the committed QNX run
 

@@ -92,12 +92,13 @@ def expanded_sections(reports):
     for row in events(pipeline, "search_coverage"):
         direction = row["direction"]
         verdict = decision(pipeline, direction)
+        label = "Verified order" if verdict["verdict"] == "verified" else "Blocked under model"
         coverage_rows += (
             f'<tr><th scope="row">{safe(direction.title())}</th>'
             f'<td>{row["eligible"]:,} of {row["permutations"]:,}</td>'
             f'<td>{safe(row["representatives"])}</td><td>{safe(row["native_trials"])}</td>'
             f'<td>{row.get("unexecuted", row["eligible"] - row["native_trials"]):,}</td>'
-            f'<td><span class="status {safe(verdict["verdict"])}">{safe(verdict["verdict"].title())}</span></td></tr>'
+            f'<td><span class="status {safe(verdict["verdict"])}">{safe(label)}</span></td></tr>'
         )
     plan = decision(pipeline, "upgrade")["plan"]
     return f"""

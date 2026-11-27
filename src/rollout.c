@@ -623,10 +623,24 @@ static enum verdict print_decision(const struct search *search)
     enum verdict verdict = incomplete ? INCONCLUSIVE :
         search->verified ? VERIFIED : search->inconclusive ? INCONCLUSIVE : BLOCKED;
     printf("{\"event\":\"decision\",\"workload\":\"%s\",\"direction\":\"%s\",\"verdict\":\"%s\","
-           "\"plan\":\"%s\",\"verified\":%u,\"blocked\":%u,\"inconclusive\":%u,\"pruned\":%u}\n",
+           "\"plan\":\"%s\",\"verified\":%u,\"blocked\":%u,\"inconclusive\":%u,\"pruned\":%u",
            search->manifest->name, search->direction, verdict_name(verdict), incomplete ? "" : search->verified_order,
            search->verified,
            search->blocked, search->inconclusive, search->pruned);
+    if ((search->manifest->constrained && search->representatives) || search->budget_skips) {
+        unsigned unexecuted = eligible_orders(search) - search->attempts;
+        const char *coverage = search->budget_skips || search->audit_errors || search->inconclusive
+            ? "incomplete" : unexecuted ? "partial" : "complete";
+        const char *scope = "none";
+        if (verdict == VERIFIED) {
+            scope = "tested_order";
+        } else if (verdict == BLOCKED) {
+            scope = unexecuted ? "declared_model" : "all_eligible_orders";
+        }
+        printf(",\"scope\":\"%s\",\"coverage\":\"%s\",\"unexecuted\":%u,\"native_trials\":%u,\"audits\":%u",
+               scope, coverage, unexecuted, search->attempts, search->audits);
+    }
+    puts("}");
     return verdict;
 }
 

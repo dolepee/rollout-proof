@@ -341,6 +341,16 @@ def verify_model(report, direction, expected_verdict, reviewed):
     require(independently_assessed == expected_verdict, "Unexpected outcome for the model")
     decision(report, direction, expected_verdict, expected_plan if expected_verdict == "verified" else "",
              counts["verified"], counts["blocked"])
+    if reviewed:
+        result = one(report, "decision", direction=direction)
+        unexecuted = coverage["unexecuted"]
+        scope = {
+            "verified": "tested_order", "inconclusive": "none",
+            "blocked": "declared_model" if unexecuted else "all_eligible_orders",
+        }[expected_verdict]
+        require((result["scope"], result["coverage"], result["unexecuted"], result["native_trials"], result["audits"])
+                == (scope, "partial" if unexecuted else "complete", unexecuted, coverage["native_trials"],
+                    coverage["audits"]), "Decision does not disclose the observed coverage and verdict scope")
     return conflicts
 
 
