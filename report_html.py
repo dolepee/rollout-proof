@@ -92,13 +92,28 @@ def expanded_sections(reports):
     if ("PLAN", "mqtt") in reports:
         mqtt = reports["PLAN", "mqtt"]
         rollback = events(mqtt, "step", direction="rollback", order="broker,subscriber", step=1)[0]["observed"]
+        gate_summary = ""
+        if "gates" in mqtt:
+            upgrade_gate = mqtt["gates"]["upgrade"]
+            rollback_gate = mqtt["gates"]["rollback"]
+            gate_summary = f"""
+    <table class="gate-results"><caption>Verified native gate decisions</caption>
+      <thead><tr><th scope="col">Direction</th><th scope="col">Decision</th><th scope="col">Exit code</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Upgrade</th><td><span class="status verified">Approved</span>
+          {safe(order_text(upgrade_gate["decision"]["plan"]))}</td><td>{safe(upgrade_gate["status"])}</td></tr>
+        <tr><th scope="row">Rollback</th><td><span class="status blocked">Blocked</span>
+          Both orders failed</td><td>{safe(rollback_gate["status"])}</td></tr>
+      </tbody>
+    </table>"""
         mqtt_section = f"""
   <section id="mqtt" aria-labelledby="mqtt-heading">
     <h2 id="mqtt-heading">Upstream service · Eclipse Mosquitto</h2>
     <p>The 1.5.6 broker delivered the retained MQTT payload after opening the earlier database.
     Rolling back to 1.5.5 failed at startup on saved format {safe(rollback["saved_db_format"])}
     (exit {safe(rollback["broker_exit"])}). The subscriber received no retained message.
-    The same checker tried both orders.</p>
+    The same checker tried both orders in each direction.</p>
+    {gate_summary}
   </section>"""
     coverage_rows = ""
     for row in events(pipeline, "search_coverage"):
@@ -115,19 +130,23 @@ def expanded_sections(reports):
         )
     plan = decision(pipeline, "upgrade")["plan"]
     return f"""
-  <section id="live" aria-labelledby="live-heading">
-    <h2 id="live-heading">Rollback and recovery with live requests</h2>
-    <ol>
-      <li>The v1 writer was restored and acknowledged record {safe(cutover["v1_writer_rollback_ack"])}.</li>
-      <li>The v2 writer switched formats in place. The v1 reader rejected record {safe(cutover["v1_reader_unsupported"])}.</li>
-      <li>The v2 writer committed record {safe(recovery["retried_id"])} before it was killed. The same client
-      reconnected and retried. The independent reader found {safe(recovery["v2_reader_rows"])} records with
-      {safe(recovery["duplicate_records"])} duplicates and {safe(recovery["missing_records"])} missing.</li>
-    </ol>
-    <p>The broken retry acknowledged the same requests but stored record {safe(duplicate["first_duplicate"])} twice.</p>
+  <section id="live" class="hero" aria-labelledby="live-heading">
+    <div>
+      <p class="status blocked">Live spool · rollback blocked after cutover</p>
+      <h2 id="live-heading">Roll forward after the format switch.</h2>
+      <p>The v1 reader rejected record {safe(cutover["v1_reader_unsupported"])} after v2 switched storage formats.
+      The rehearsal killed the v2 writer after it committed record {safe(recovery["retried_id"])}.
+      The same QNX IPC client reconnected to v2 and retried. The independent reader found no duplicate or missing records.
+      The broken retry duplicated record {safe(duplicate["first_duplicate"])}.</p>
+    </div>
+    <dl class="facts">
+      <div><dt>v1 rollback still worked through</dt><dd>Record {safe(cutover["v1_writer_rollback_ack"])}</dd></div>
+      <div><dt>Recovered after the writer crash</dt><dd>{safe(recovery["v2_reader_rows"])} records</dd>
+      <p>Checked independently, exactly once</p></div>
+    </dl>
   </section>
-  {watchdog_section}
   {mqtt_section}
+  {watchdog_section}
   <section id="planner" aria-labelledby="planner-heading">
     <h2 id="planner-heading">Eight-component release search</h2>
     <table><thead><tr><th scope="col">Direction</th><th scope="col">Allowed by policy</th>
@@ -163,12 +182,15 @@ def render(reports):
                         for direction in ("upgrade", "rollback"))
     raw = "\n".join(json.dumps(row, separators=(",", ":"))
                     for key, report in reports.items()
-                    for row in [{"rehearsal": key[0], "status": report["status"]}, *report["events"]])
+                    for row in [{"rehearsal": key[0], "status": report["status"]}, *report["events"],
+                                *({"event": "gate_receipt", **gate} for gate in report.get("gates", {}).values())])
     css = Path(__file__).with_name("report.css").read_text(encoding="utf-8")
     expanded = expanded_sections(reports)
-    expansion_nav = '<a href="#live">Live recovery</a><a href="#planner">Planner</a>' if expanded else ""
+    expansion_nav = '<a href="#live">Release decision</a>' if expanded else ""
     if ("PLAN", "mqtt") in reports:
         expansion_nav += '<a href="#mqtt">Mosquitto</a>'
+    if expanded:
+        expansion_nav += '<a href="#planner">Planner</a>'
     provenance = spooler.get("provenance")
     identity = ""
     if provenance:

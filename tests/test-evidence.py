@@ -11,6 +11,13 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 CAPTURE = ROOT / "evidence/qnx-8.0.0-reviewed.txt"
 MQTT_CAPTURE = ROOT / "evidence/qnx-8.0.0-hardened.txt"
+MQTT_GATE_LINES = (
+    'ROLLOUT_MQTT_GATE_upgrade=0:{"event":"decision","workload":"mqtt","direction":"upgrade","verdict":"verified",'
+    '"plan":"broker,subscriber","verified":1,"blocked":0,"inconclusive":0,"pruned":0,'
+    '"scope":"tested_order","policy":"eligible"}',
+    'ROLLOUT_MQTT_GATE_rollback=2:{"event":"decision","workload":"mqtt","direction":"rollback","verdict":"blocked",'
+    '"plan":"","verified":0,"blocked":2,"inconclusive":0,"pruned":0}',
+)
 
 
 class EvidenceTests(unittest.TestCase):
@@ -52,9 +59,50 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("Missing build provenance", result.stderr)
 
-    def test_mqtt_gate_accepts_complete_mqtt_capture(self):
-        result = self.verify(MQTT_CAPTURE.read_text().splitlines(), "--require-mqtt", "--require-provenance")
+    def mqtt_capture_with_receipts(self, receipts=MQTT_GATE_LINES):
+        lines = MQTT_CAPTURE.read_text().splitlines()
+        end = lines.index("ROLLOUT_PLAN_END=mqtt:2") + 1
+        lines[end:end] = receipts
+        return lines
+
+    def test_mqtt_gate_accepts_both_receipts(self):
+        result = self.verify(self.mqtt_capture_with_receipts(), "--require-mqtt", "--require-provenance")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("native MQTT gate receipts confirm", result.stdout)
+
+    def test_legacy_mqtt_capture_remains_readable(self):
+        result = self.verify(MQTT_CAPTURE.read_text().splitlines(), "--require-reviewed", "--require-provenance")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_mqtt_gate_rejects_missing_receipts(self):
+        for receipts in ((), MQTT_GATE_LINES[:1], MQTT_GATE_LINES[1:]):
+            with self.subTest(receipts=len(receipts)):
+                result = self.verify(self.mqtt_capture_with_receipts(receipts), "--require-mqtt", "--require-provenance")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("missing an MQTT gate receipt", result.stderr)
+
+    def test_new_capture_requires_receipts_with_default_flags(self):
+        lines = self.mqtt_capture_with_receipts(())
+        index = next(index for index, line in enumerate(lines) if line.startswith("ROLLOUT_PROVENANCE="))
+        provenance = json.loads(lines[index].split("=", 1)[1])
+        provenance["schema"] = 3
+        lines[index] = "ROLLOUT_PROVENANCE=" + json.dumps(provenance)
+        result = self.verify(lines, "--require-reviewed", "--require-provenance")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing an MQTT gate receipt", result.stderr)
+
+    def test_mqtt_gate_rejects_duplicate_or_inconsistent_receipts(self):
+        upgrade, rollback = MQTT_GATE_LINES
+        cases = (
+            ((upgrade, rollback, rollback), "duplicate MQTT gate receipt"),
+            ((upgrade, rollback.replace("=2:", "=0:")), "Unexpected MQTT rollback gate decision or exit status"),
+            ((upgrade.replace('"eligible"', '"excluded"'), rollback), "Unexpected MQTT upgrade gate decision or exit status"),
+        )
+        for receipts, message in cases:
+            with self.subTest(message=message):
+                result = self.verify(self.mqtt_capture_with_receipts(receipts), "--require-mqtt", "--require-provenance")
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(message, result.stderr)
 
     def test_mqtt_gate_rejects_a_capture_missing_the_mqtt_run(self):
         lines = MQTT_CAPTURE.read_text().splitlines()

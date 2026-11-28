@@ -2,15 +2,15 @@
 
 Rollout Proof rehearses process upgrades, rollbacks, and recovery on QNX OS 8.0. It checks application outcomes in isolated trials and recommends a release order for the declared requirements. The live spool follows one client across writer replacements and identifies when retained data prevents rollback. The eight-component planner searches within deployment constraints and checks independence claims with native swap trials.
 
-## Verify the recorded QNX run
+## Verify the clean-checkout QNX run
 
-A clean source archive at [`162c3fb`](https://github.com/dolepee/rollout-proof/commit/162c3fbe47d2b5286d7fc98f61cea3f3a52ea13c) built and passed the full suite on QNX OS 8.0.0 in x86-64 QEMU. The [captured native log](evidence/qnx-8.0.0-hardened.txt) includes the live crash and recovery, the upstream Mosquitto brokers, the constraint audits, and the original rollback replay.
+The [clean-checkout capture](evidence/qnx-8.0.0-clean-checkout.txt) records the full suite on QNX OS 8.0.0 in x86-64 QEMU, including both native Mosquitto gate decisions. The report leads with the live spool decision. Rollback worked through record 5. After the format switch, roll-forward recovery preserved all eight records.
 
 ```sh
-python3 verify-report.py evidence/qnx-8.0.0-hardened.txt --require-mqtt --require-provenance --html rollout-report.html
+python3 verify-report.py evidence/qnx-8.0.0-clean-checkout.txt --require-mqtt --require-provenance --html rollout-report.html
 ```
 
-This command requires the MQTT observations and writes a standalone report using Python 3. Use the Mosquitto codelab to run a fresh rehearsal with the same service.
+This command verifies the MQTT trials and both native gate receipts, then writes a standalone HTML report. Open `rollout-report.html` in a browser. The report includes the source commit and the checker hash. Follow the [Mosquitto codelab](examples/mqtt/README.md) to rebuild the guest and replay both gates.
 
 - **Live recovery.** The old writer accepted record 5. After the format change, the old reader rejected record 6. The same client recovered all eight IDs after a writer crash. The broken retry duplicated record 7.
 - **Watchdog.** The v1 watchdog restarted a v2 worker before it completed a unit. Watchdog-first upgrade and worker-first rollback both passed.

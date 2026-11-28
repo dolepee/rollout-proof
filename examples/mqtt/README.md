@@ -32,7 +32,7 @@ python3 verify-report.py build/qemu-mqtt/output/evidence.log \
 
 The same Rollout Proof binary runs the fixture suite and the MQTT example. In the MQTT trial, the adapter publishes one retained message, stops the broker so it writes the database, and checks that a subscriber gets the exact original payload after a restart. The plan tries both orders of replacing the broker and switching the subscriber's MQTT protocol. Each candidate has independent scratch data.
 
-The guest also checks the release gates below. The log records their decisions as `ROLLOUT_MQTT_GATE_` lines. To repeat just the service decisions from a QNX guest shell, run:
+The runner boots QNX headlessly and runs both gates automatically. These are the commands it runs inside the guest.
 
 ```sh
 base=/system/rollout-proof
@@ -41,12 +41,12 @@ export ROLLOUT_SCRATCH=/data
 "$base/bin/rollout-proof" gate "$base/workloads/mqtt.conf" rollback
 ```
 
-The upgrade returns 0 and approves the tested broker-first order. The rollback search returns 2 and blocks the downgrade after testing both orders. Use these exits when wiring a release check into CI. The rehearsal runner returns 0 after verifying the expected guest outcomes and the MQTT evidence.
+To replay both gates on the same image, rerun `bash run-image.sh build/qemu-mqtt/output --require-mqtt` on the host. The fresh `evidence.log` records the decisions as `ROLLOUT_MQTT_GATE_` lines. The runner returns 0 after verifying the expected guest outcomes, including both gate receipts.
 
 ## Read the decision
 
-In the upgrade trials, the newer broker should load a format-3 database and deliver the original message. The rollback trials seed a format-4 database with the newer broker. The older broker should exit with an unsupported-format error. The adapter records both the older broker's exit and the subscriber's missing delivery. Changing subscriber protocol first cannot repair the database.
+In the upgrade trials, the newer broker loads a format-3 database and delivers the original message. The gate approves the tested broker-first order with exit 0. The rollback trials start from a format-4 database. The older broker rejects it and the subscriber receives no retained message. The rollback gate tests both orders and returns exit 2.
 
-`saved_db_format` comes from the real database header and `retained_match` comes from MQTT delivery. Check the raw `mqtt` observations in `rollout-report.html` to distinguish a stored-format failure from a transport failure. The [captured QNX run](../../evidence/qnx-8.0.0-hardened.txt) includes both verified upgrade orders and both blocked rollback orders.
+Open the Mosquitto section in `rollout-report.html` to see both gate decisions and their exit codes. In the raw observations, `saved_db_format` comes from the database header and `retained_match` comes from MQTT delivery. Use the [clean-checkout capture](../../evidence/qnx-8.0.0-clean-checkout.txt) to inspect the verified results without a fresh guest run.
 
 The [upstream Mosquitto documentation](https://mosquitto.org/man/mosquitto-conf-5.html) describes how the built-in persistence format can change between releases. The [QNX ports build instructions](https://github.com/qnx-ports#build-examples) describe the QNX SDK build environment.

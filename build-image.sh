@@ -28,7 +28,7 @@ import sys
 
 target = Path(sys.argv[2])
 provenance = {
-    "schema": 2,
+    "schema": 3,
     "source_commit": sys.argv[1],
     "checker_sha256": sha256((target / "bin/rollout-proof").read_bytes()).hexdigest(),
     "manifests_sha256": {path.stem: sha256(path.read_bytes()).hexdigest()

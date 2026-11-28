@@ -45,6 +45,9 @@ dt { font-size: .82rem; color: var(--muted); }
 dd { margin: .15rem 0 0; font-size: 1.75rem; font-weight: 750; font-variant-numeric: tabular-nums; }
 .facts p { margin-top: .2rem; font-size: .77rem; }
 table { width: 100%; border-collapse: collapse; text-align: left; overflow-wrap: anywhere; }
+.gate-results { margin-top: 1rem; font-variant-numeric: tabular-nums; }
+.gate-results caption { text-align: left; font-weight: 650; }
+.gate-results .status { margin-right: .35rem; }
 th, td { padding: .6rem .55rem; vertical-align: top; border-bottom: 1px solid var(--line); }
 thead { color: var(--muted); font-size: .79rem; }
 tbody tr:last-child > * { border-bottom: 0; }

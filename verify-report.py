@@ -15,6 +15,8 @@ EXPANDED_REHEARSALS = BASE_REHEARSALS | {
 }
 REVIEWED_REHEARSALS = EXPANDED_REHEARSALS | {("PLAN", "watchdog")}
 MQTT_REHEARSALS = REVIEWED_REHEARSALS | {("PLAN", "mqtt")}
+MQTT_DIRECTIONS = ("upgrade", "rollback")
+MQTT_GATE_MARKER = "ROLLOUT_MQTT_GATE_"
 PIPELINE_COMPONENTS = ("reader", "indexer", "writer", "restore", "archive", "ingest", "export", "audit")
 WORKLOADS = Path(__file__).resolve().with_name("workloads")
 
@@ -41,7 +43,7 @@ def manifest_directives(workload):
 
 
 def verify_provenance(provenance, reports):
-    require(provenance["schema"] == 2 and
+    require(provenance["schema"] in (2, 3) and
             re.fullmatch(r"[0-9a-f]{40}", provenance["source_commit"]) and
             re.fullmatch(r"[0-9a-f]{64}", provenance["checker_sha256"]),
             "Invalid source or checker identity")
@@ -58,6 +60,7 @@ def read_report(path, require_expanded=False, require_reviewed=False, require_pr
     final = False
     provenance = None
     checker_digest = None
+    mqtt_gates = {}
     for line in path.read_text().splitlines():
         if line.startswith("ROLLOUT_PROVENANCE="):
             require(provenance is None and not reports and not final, "Unexpected provenance marker")
@@ -82,6 +85,14 @@ def read_report(path, require_expanded=False, require_reviewed=False, require_pr
             require(current == (kind.split("_")[1], name), "Mismatched rehearsal end")
             reports[current]["status"] = int(status)
             current = None
+        elif line.startswith(MQTT_GATE_MARKER):
+            require(current is None and not final and "status" in reports.get(("PLAN", "mqtt"), {}),
+                    "MQTT gate receipt outside the completed MQTT rehearsal")
+            direction, outcome = line[len(MQTT_GATE_MARKER):].split("=", 1)
+            require(direction in MQTT_DIRECTIONS and direction not in mqtt_gates,
+                    f"Unexpected or duplicate MQTT gate receipt: {direction}")
+            status, payload = outcome.split(":", 1)
+            mqtt_gates[direction] = {"status": int(status), "decision": json.loads(payload)}
         elif line.startswith("ROLLOUT_QEMU_STATUS="):
             require(current is None and not final, "Unexpected final status marker")
             require(line == "ROLLOUT_QEMU_STATUS=0", "QNX guest reported a failed rehearsal")
@@ -101,6 +112,10 @@ def read_report(path, require_expanded=False, require_reviewed=False, require_pr
         require(checker_digest == provenance["checker_sha256"], "Target executable does not match the build identity")
         for report in reports.values():
             report["provenance"] = provenance
+    if ("PLAN", "mqtt") in reports and (require_mqtt or mqtt_gates or
+                                       (provenance is not None and provenance["schema"] == 3)):
+        require(set(mqtt_gates) == set(MQTT_DIRECTIONS), "QNX evidence is missing an MQTT gate receipt")
+        reports["PLAN", "mqtt"]["gates"] = mqtt_gates
     return reports
 
 
@@ -280,6 +295,26 @@ def verify_mqtt(report):
         rejected = step(report, "rollback", order, broker_step, "blocked", broker_version=1,
                         retained_match=0, broker_ready=0, saved_db_format=4, unsupported_database=1)
         require(rejected["broker_exit"] > 0, "The old broker must reject the checkpoint at startup")
+    for direction, receipt in report.get("gates", {}).items():
+        upgrade = direction == "upgrade"
+        expected = {
+            "event": "decision",
+            "workload": "mqtt",
+            "direction": direction,
+            "verdict": "verified" if upgrade else "blocked",
+            "plan": "broker,subscriber" if upgrade else "",
+            "verified": 1 if upgrade else 0,
+            "blocked": 0 if upgrade else 2,
+            "inconclusive": 0,
+            "pruned": 0,
+        }
+        if upgrade:
+            expected.update(scope="tested_order", policy="eligible")
+        actual = receipt["decision"]
+        require(receipt["status"] == (0 if upgrade else 2) and isinstance(actual, dict) and
+                actual.keys() == expected.keys() and all(
+                    type(actual[key]) is type(value) and actual[key] == value for key, value in expected.items()),
+                f"Unexpected MQTT {direction} gate decision or exit status")
 
 
 def verify_watchdog(watchdog):
@@ -474,7 +509,7 @@ def main():
     parser.add_argument("--require-expanded", action="store_true", help="require the expanded rehearsal suite")
     parser.add_argument("--require-reviewed", action="store_true", help="require the watchdog and expanded audit suite")
     parser.add_argument("--require-provenance", action="store_true", help="require source, checker and manifest identities")
-    parser.add_argument("--require-mqtt", action="store_true", help="require the full suite including the MQTT rehearsal")
+    parser.add_argument("--require-mqtt", action="store_true", help="require the MQTT rehearsal and both gate receipts")
     args = parser.parse_args()
     try:
         reports = read_report(args.evidence, args.require_expanded, args.require_reviewed, args.require_provenance,
@@ -495,6 +530,8 @@ def main():
         print("PASS: v1 watchdog restarted the v2 worker before completion; watchdog-first upgrade and worker-first rollback passed.")
     if ("PLAN", "mqtt") in reports:
         print("PASS: Mosquitto preserved retained MQTT data during upgrade; the old broker rejected the newer checkpoint.")
+        if "gates" in reports["PLAN", "mqtt"]:
+            print("PASS: native MQTT gate receipts confirm upgrade approval (exit 0) and rollback denial (exit 2).")
 
 
 if __name__ == "__main__":
