@@ -2,25 +2,31 @@
 set -euo pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd)"
 usage() {
-    printf 'Usage: run-image.sh IMAGE_DIRECTORY [--require-mqtt | --mqtt-recovery SUITE_CAPTURE]\n' >&2
+    printf 'Usage: run-image.sh IMAGE_DIRECTORY [--require-mqtt | --mqtt-recovery SUITE_CAPTURE | --rt-moms SUITE_CAPTURE]\n' >&2
     exit 1
 }
-case "$#:${2:-}" in
+mode=${2:-}
+terminal=ROLLOUT_QEMU_STATUS
+marker=ROLLOUT_
+qemu_options=(-display none -monitor none)
+case "$#:$mode" in
     1:) verify_flags=(--require-reviewed --require-provenance) ;;
     2:--require-mqtt) verify_flags=(--require-mqtt --require-provenance) ;;
     3:--mqtt-recovery)
         suite_capture="$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
         verify_flags=(--require-mqtt --require-provenance)
+        terminal=MQTT_RECOVERY_QNX_STATUS
+        marker=MQTT_RECOVERY_
+        ;;
+    3:--rt-moms)
+        suite_capture="$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
+        verify_flags=(--require-provenance)
+        terminal=RTMOMS_QNX_STATUS
+        qemu_options+=(-nic none)
         ;;
     *) usage ;;
 esac
 cd "$1"
-terminal=ROLLOUT_QEMU_STATUS
-marker=ROLLOUT_
-if [[ -n "${suite_capture:-}" ]]; then
-    terminal=MQTT_RECOVERY_QNX_STATUS
-    marker=MQTT_RECOVERY_
-fi
 
 qemu="${ROLLOUT_QEMU:-qemu-system-x86_64}"
 timeout_seconds="${ROLLOUT_QEMU_TIMEOUT_SECONDS:-360}"
@@ -62,7 +68,7 @@ trap 'exit 143' TERM
 
 raw="$scratch/serial.log"
 : > "$raw"
-"$qemu" -display none -monitor none -serial "file:$raw" -m 1G -smp 1 -cpu max \
+"$qemu" "${qemu_options[@]}" -serial "file:$raw" -m 1G -smp 1 -cpu max \
     -icount shift=0,sleep=off -no-reboot -snapshot \
     -drive file=disk-qemu.vmdk,format=vmdk,if=ide -kernel ifs.bin > "$scratch/qemu.log" 2>&1 &
 emulator=$!
@@ -75,18 +81,25 @@ done
 stop_emulator
 
 perl -pe 's/\e\[[0-?]*[ -\/]*[@-~]//g; s/\r//g' "$raw" > "$scratch/serial-clean.log"
-grep -E "^\{\"event\":|^$marker" "$scratch/serial-clean.log" > "$scratch/evidence.log" || true
+if [[ "$mode" == "--rt-moms" ]]; then
+    tr -d '\000-\010\013\014\016-\037' < "$scratch/serial-clean.log" > "$scratch/evidence.log"
+else
+    grep -E "^\{\"event\":|^$marker" "$scratch/serial-clean.log" > "$scratch/evidence.log" || true
+fi
 if ! grep -qx "${terminal}=0" "$scratch/evidence.log"; then
     tail -45 "$scratch/serial-clean.log" >&2
     tail -15 "$scratch/qemu.log" >&2
     exit 1
 fi
 report_input="$scratch/evidence.log"
-if [[ -n "${suite_capture:-}" ]]; then
+if [[ "$mode" == "--rt-moms" ]]; then
+    report_input="$suite_capture"
+    verify_flags+=(--rt-moms "$scratch/evidence.log")
+elif [[ "$mode" == "--mqtt-recovery" ]]; then
     report_input="$suite_capture"
     verify_flags+=(--mqtt-recovery "$scratch/evidence.log" --mqtt-recovery-adapter "$PWD/evidence.adapter.sha256")
 fi
 PYTHONDONTWRITEBYTECODE=1 python3 "$script_dir/verify-report.py" "$report_input" "${verify_flags[@]}" >/dev/null
 mv "$scratch/serial.log" "$scratch/serial-clean.log" "$scratch/qemu.log" .
 mv "$scratch/evidence.log" evidence.log
-grep -E '"event":"(decision|search_coverage)"|^ROLLOUT_.*_(END|STATUS)=|^MQTT_RECOVERY_(RETAINED|V1_ERROR|QNX_STATUS)' evidence.log
+grep -E '"event":"(decision|search_coverage)"|^ROLLOUT_.*_(END|STATUS)=|^MQTT_RECOVERY_(RETAINED|V1_ERROR|QNX_STATUS)|^RTMOMS_(DRAIN|CUTOVER|RESUME|GATE|QNX_STATUS)' evidence.log

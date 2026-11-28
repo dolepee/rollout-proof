@@ -2,6 +2,7 @@
 """Check the evidence verifier against changes to a copy of the committed capture."""
 
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -14,6 +15,7 @@ CAPTURE = ROOT / "evidence/qnx-8.0.0-reviewed.txt"
 MQTT_CAPTURE = ROOT / "evidence/qnx-8.0.0-hardened.txt"
 VERIFIED_SUITE = ROOT / "evidence/qnx-8.0.0-clean-checkout.txt"
 RECOVERY_CAPTURE = ROOT / "evidence/qnx-8.0.0-mqtt-recovery.txt"
+RT_MOMS_CAPTURE = os.environ.get("ROLLOUT_RT_MOMS_CAPTURE")
 MQTT_GATE_LINES = (
     'ROLLOUT_MQTT_GATE_upgrade=0:{"event":"decision","workload":"mqtt","direction":"upgrade","verdict":"verified",'
     '"plan":"broker,subscriber","verified":1,"blocked":0,"inconclusive":0,"pruned":0,'
@@ -157,6 +159,46 @@ class EvidenceTests(unittest.TestCase):
                                             capture_output=True, text=True)
                     self.assertEqual(result.returncode, 1)
                     self.assertIn(message, result.stderr)
+
+
+    @unittest.skipUnless(RT_MOMS_CAPTURE, "Set ROLLOUT_RT_MOMS_CAPTURE to run with a local native capture")
+    def test_rt_moms_dry_run_and_mqtt_recovery_are_in_the_report(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            html = Path(temporary) / "report.html"
+            result = subprocess.run([sys.executable, str(ROOT / "verify-report.py"), str(VERIFIED_SUITE),
+                                     "--rt-moms", RT_MOMS_CAPTURE, "--mqtt-recovery", str(RECOVERY_CAPTURE),
+                                     "--html", str(html)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            report = html.read_text()
+            self.assertIn("RT-MOMS · QNX dry run", report)
+            self.assertIn("Both live orders failed at the first replacement", report)
+            self.assertIn("The coordinated gate returned exit 0", report)
+            self.assertIn("Retained payloads recovered after restart", report)
+
+    @unittest.skipUnless(RT_MOMS_CAPTURE, "Set ROLLOUT_RT_MOMS_CAPTURE to run with a local native capture")
+    def test_rt_moms_rejects_missing_or_inconsistent_evidence(self):
+        cases = (
+            (r"^RTMOMS_CLIENT \S+-step1-s3-c2 [^\n]*\n", "", "Both native RT-MOMS shared-memory rejections"),
+            (r"^RTMOMS_CUTOVER [^\n]*\n", "", "RT-MOMS admission and queue receipts disagree"),
+            (r"^RTMOMS_GATE coordinated exit=0$", "RTMOMS_GATE coordinated exit=2", "Unexpected RT-MOMS gate decisions"),
+            (r"^(RTMOMS_OUTPUT \S+-step3-s3-c3 sorted.bin sha256=)[0-9a-f]+", r"\g<1>" + "0" * 64,
+             "RT-MOMS output differs from its reference"),
+            (r"^(RTMOMS_SHA256 /system/rt-moms/adapter )[0-9a-f]+", r"\g<1>" + "0" * 64,
+             "RT-MOMS guest copy differs from the codelab"),
+        )
+        original = Path(RT_MOMS_CAPTURE).read_text()
+        with tempfile.TemporaryDirectory() as temporary:
+            capture = Path(temporary) / "changed.txt"
+            for pattern, replacement, message in cases:
+                with self.subTest(message=message):
+                    changed, count = re.subn(pattern, replacement, original, flags=re.MULTILINE)
+                    self.assertEqual(count, 1)
+                    capture.write_text(changed)
+                    result = subprocess.run([sys.executable, str(ROOT / "verify-report.py"), str(VERIFIED_SUITE),
+                                             "--rt-moms", str(capture)], capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(message, result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

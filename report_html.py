@@ -92,7 +92,45 @@ def mqtt_recovery_section(recovery):
     </div>"""
 
 
-def expanded_sections(reports, mqtt_recovery=None):
+def rt_moms_section(result):
+    if result is None:
+        return ""
+    revisions = result["revisions"]
+    tests = result["test_counts"]
+    rows = []
+    for failure in result["failures"]:
+        first = failure["order"].split(",")[0].title()
+        rows.append(f'<tr><th scope="row">{first} first</th>'
+                    f'<td>v{failure["server"]} server · v{failure["client"]} client</td>'
+                    f'<td><span class="status blocked">Blocked</span> <code>{safe(failure["error"])}</code></td></tr>')
+    return f"""
+  <section id="rt-moms" aria-labelledby="rt-moms-heading">
+    <h2 id="rt-moms-heading">RT-MOMS · QNX dry run</h2>
+    <p>In an internal QNX 8.0.0 x86-64 QEMU dry run, the matched protocol v2 and v3 pairs passed
+    {tests["v2"]:,} and {tests["v3"]:,} module checks respectively. Both processed all four recording channels.
+    The v3 pair also passed the upstream startup-wait check and 20-run soak.</p>
+    <table class="gate-results"><caption>Both live orders failed at the first replacement</caption>
+      <thead><tr><th scope="col">Order</th><th scope="col">Mixed versions</th><th scope="col">Observed result</th></tr></thead>
+      <tbody>{"".join(rows)}</tbody>
+    </table>
+    <p>The server writes its protocol version into the shared-memory header. The client expects its own
+    version and exits 1 on a mismatch before writing any output. The live upgrade gate returned exit 2.</p>
+    <h3>Drain, cut over, then resume</h3>
+    <p>The test harness paused new admissions, let the v2 request finish, and held one queued request
+    while switching both processes to v3. Resuming admission ran the queued request on the matched v3 pair.
+    Each completed four blocks and 60,000 samples. Both sets of outputs matched all {result["output_count"]}
+    published voltage files byte for byte. The coordinated gate returned exit 0.</p>
+    <details>
+      <summary>Inspect revisions, queue receipts, and native output hashes</summary>
+      <p>Protocol v2 <code>{safe(revisions["v2"])}</code><br>
+      Protocol v3 <code>{safe(revisions["v3"])}</code></p>
+      <p>{result["elapsed_ms"]} ms of guest time elapsed from closing admissions to completing the queued request.</p>
+      <pre><code>{safe(result["capture"])}</code></pre>
+    </details>
+  </section>"""
+
+
+def expanded_sections(reports, mqtt_recovery=None, rt_moms=None):
     if ("REPLAY", "live") not in reports:
         return ""
     live = reports["REPLAY", "live"]
@@ -174,6 +212,7 @@ def expanded_sections(reports, mqtt_recovery=None):
     </dl>
   </section>
   {mqtt_section}
+  {rt_moms_section(rt_moms)}
   {watchdog_section}
   <section id="planner" aria-labelledby="planner-heading">
     <h2 id="planner-heading">Eight-component release search</h2>
@@ -193,7 +232,7 @@ def expanded_sections(reports, mqtt_recovery=None):
   </section>"""
 
 
-def render(reports, mqtt_recovery=None):
+def render(reports, mqtt_recovery=None, rt_moms=None):
     parcel = reports["PLAN", "parcel"]
     spooler = reports["PLAN", "spooler"]
     replay = reports["REPLAY", "spooler"]
@@ -213,10 +252,12 @@ def render(reports, mqtt_recovery=None):
                     for row in [{"rehearsal": key[0], "status": report["status"]}, *report["events"],
                                 *({"event": "gate_receipt", **gate} for gate in report.get("gates", {}).values())])
     css = Path(__file__).with_name("report.css").read_text(encoding="utf-8")
-    expanded = expanded_sections(reports, mqtt_recovery)
+    expanded = expanded_sections(reports, mqtt_recovery, rt_moms)
     expansion_nav = '<a href="#live">Release decision</a>' if expanded else ""
     if ("PLAN", "mqtt") in reports:
         expansion_nav += '<a href="#mqtt">Mosquitto</a>'
+    if rt_moms:
+        expansion_nav += '<a href="#rt-moms">RT-MOMS</a>'
     if expanded:
         expansion_nav += '<a href="#planner">Planner</a>'
     provenance = spooler.get("provenance")
@@ -244,6 +285,7 @@ def render(reports, mqtt_recovery=None):
 </header>
 <main id="main" class="wrap">
   {expanded}
+  {rt_moms_section(rt_moms) if not expanded else ""}
   <section class="hero" aria-labelledby="rollback-heading">
     <div>
       <p class="status blocked">Spooler rollback blocked</p>

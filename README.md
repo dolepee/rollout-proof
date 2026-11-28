@@ -11,7 +11,7 @@ python3 verify-report.py evidence/qnx-8.0.0-clean-checkout.txt --require-mqtt --
     --mqtt-recovery evidence/qnx-8.0.0-mqtt-recovery.txt --html rollout-report.html
 ```
 
-This command verifies the MQTT trials, both gate receipts, and the recovery sequence. Open the standalone `rollout-report.html` in a browser. The report includes the source commit, the checker hash, and the verified MQTT payloads. Follow the [Mosquitto codelab](examples/mqtt/README.md) to rebuild the guests and replay the gates and recovery.
+This command verifies the suite, both MQTT gate receipts, and the broker recovery. Open the standalone `rollout-report.html` in a browser. The Mosquitto codelab shows how to rebuild the guests and replay the results. [Mosquitto codelab](examples/mqtt/README.md)
 
 - **Live recovery.** The old writer accepted record 5. After the format change, the old reader rejected record 6. The same client recovered all eight IDs after a writer crash. The broken retry duplicated record 7.
 - **Watchdog.** The v1 watchdog restarted a v2 worker before it completed a unit. Watchdog-first upgrade and worker-first rollback both passed.
@@ -37,9 +37,11 @@ Build from a clean Git checkout. When building from a Git archive, set `ROLLOUT_
 
 The runner reserves the image directory while QEMU is active. It gives the guest six minutes by default. Set `ROLLOUT_QEMU_TIMEOUT_SECONDS` to allow longer on your build host. A failed run saves its logs under `failed-run.*/logs` beside the previous successful evidence. Check the runner exit status before treating a log as a new result.
 
-## Rehearse an upstream service
+## Rehearse upstream services
 
 The [Mosquitto codelab](examples/mqtt/README.md) builds two published Eclipse Mosquitto releases with the QNX SDK, then runs the same checker against a retained MQTT message. The broker releases implement different persistence formats. The subscriber checks recoverability through the MQTT socket.
+
+The optional RT-MOMS rehearsal uses two pinned upstream revisions to compare matched-version functional checks, mixed-version failures, and a coordinated cutover. It requires locally supplied inputs and generates a new capture. [RT-MOMS rehearsal](examples/rt-moms/README.md)
 
 ## Run an individual rehearsal
 
