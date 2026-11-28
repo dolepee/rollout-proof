@@ -107,12 +107,41 @@ done
         result = json.loads(replay.stdout.splitlines()[-1])
         self.assertEqual((result["scope"], result["policy"]), ("tested_order", "excluded"))
 
+    def gate(self, direction, *order):
+        result = subprocess.run([
+            str(self.checker), "gate", str(self.root / "workload.conf"), direction, *order,
+        ], capture_output=True, text=True)
+        return result.returncode, [json.loads(line) for line in result.stdout.splitlines()]
+
+    def test_gate_refuses_policy_excluded_order_before_rehearsal(self):
+        self.plan("ab", [], directives=["before upgrade a b"])
+        status, events = self.gate("upgrade", "b", "a")
+        self.assertEqual(status, 2)
+        self.assertEqual([row["event"] for row in events], ["rehearsal", "decision"])
+        decision = events[-1]
+        self.assertEqual((decision["verdict"], decision["reason"], decision["scope"], decision["plan"]),
+                         ("blocked", "policy_excluded", "requested_order", ""))
+        status, events = self.gate("upgrade", "a", "b")
+        self.assertEqual(status, 0)
+        self.assertEqual((events[-1]["policy"], events[-1]["plan"]), ("eligible", "a,b"))
+
+    def test_gate_blocks_failed_policy_eligible_rollback(self):
+        self.plan("abcdef", [], directives=[f"before rollback {left} {right}"
+                                           for left, right in zip("abcde", "bcdef")])
+        status, events = self.gate("rollback")
+        self.assertEqual(status, 2)
+        self.assertEqual((events[-1]["verdict"], events[-1]["plan"]), ("blocked", ""))
+        self.assertTrue(all(row.get("direction", "rollback") == "rollback" for row in events))
+
     def test_budget_exhaustion_preserves_a_directly_tested_order(self):
         status, events = self.plan("abc", [], directives=["budget 1"])
         self.assertEqual(status, 3)
         result, = [row for row in events if row["event"] == "decision"]
         self.assertEqual((result["verdict"], result["plan"], result["tested_plan"]),
                          ("inconclusive", "", "a,b,c"))
+        status, events = self.gate("upgrade")
+        self.assertEqual(status, 3)
+        self.assertEqual((events[-1]["verdict"], events[-1]["plan"]), ("inconclusive", ""))
 
 
 if __name__ == "__main__":

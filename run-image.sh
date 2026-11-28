@@ -1,7 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-cd "${1:?Usage: run-image.sh IMAGE_DIRECTORY}"
+if (( $# < 1 || $# > 2 )) || [[ $# == 2 && "$2" != --require-mqtt ]]; then
+    printf 'Usage: run-image.sh IMAGE_DIRECTORY [--require-mqtt]\n' >&2
+    exit 1
+fi
+verify_flags=(--require-reviewed --require-provenance)
+if (( $# == 2 )); then
+    verify_flags+=(--require-mqtt)
+fi
+cd "$1"
 
 qemu="${ROLLOUT_QEMU:-qemu-system-x86_64}"
 timeout_seconds="${ROLLOUT_QEMU_TIMEOUT_SECONDS:-360}"
@@ -62,8 +70,7 @@ if ! grep -qx 'ROLLOUT_QEMU_STATUS=0' "$scratch/evidence.log"; then
     tail -15 "$scratch/qemu.log" >&2
     exit 1
 fi
-PYTHONDONTWRITEBYTECODE=1 python3 "$script_dir/verify-report.py" "$scratch/evidence.log" \
-    --require-reviewed --require-provenance >/dev/null
+PYTHONDONTWRITEBYTECODE=1 python3 "$script_dir/verify-report.py" "$scratch/evidence.log" "${verify_flags[@]}" >/dev/null
 mv "$scratch/serial.log" "$scratch/serial-clean.log" "$scratch/qemu.log" .
 mv "$scratch/evidence.log" evidence.log
 grep -E '"event":"(decision|search_coverage)"|^ROLLOUT_.*_(END|STATUS)=' evidence.log

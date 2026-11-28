@@ -617,13 +617,26 @@ static void print_model(const struct search *search)
            search->budget_skips);
 }
 
-static enum verdict print_decision(const struct search *search)
+static bool order_is_eligible(const struct search *search)
+{
+    unsigned used = 0;
+    for (unsigned position = 0; position < search->manifest->component_count; ++position) {
+        unsigned component = search->order[position];
+        if (search->model->predecessors[component] & ~used) {
+            return false;
+        }
+        used |= 1U << component;
+    }
+    return true;
+}
+
+static enum verdict print_decision(const struct search *search, bool policy_denied)
 {
     bool modeled = search->manifest->constrained && search->representatives;
     unsigned unexecuted = modeled || search->budget_skips ? eligible_orders(search) - search->attempts : 0;
     bool model_only_block = modeled && unexecuted && !search->verified && !search->inconclusive;
     bool incomplete = search->conflicts || search->budget_skips || search->audit_errors || model_only_block;
-    enum verdict verdict = incomplete ? INCONCLUSIVE :
+    enum verdict verdict = policy_denied ? BLOCKED : incomplete ? INCONCLUSIVE :
         search->verified ? VERIFIED : search->inconclusive ? INCONCLUSIVE : BLOCKED;
     printf("{\"event\":\"decision\",\"workload\":\"%s\",\"direction\":\"%s\",\"verdict\":\"%s\","
            "\"plan\":\"%s\",\"verified\":%u,\"blocked\":%u,\"inconclusive\":%u,\"pruned\":%u",
@@ -648,14 +661,11 @@ static enum verdict print_decision(const struct search *search)
             printf(",\"tested_plan\":\"%s\"", search->verified_order);
         }
     } else if (!search->representatives) {
-        unsigned used = 0;
-        bool allowed = true;
-        for (unsigned position = 0; position < search->manifest->component_count; ++position) {
-            unsigned component = search->order[position];
-            allowed &= !(search->model->predecessors[component] & ~used);
-            used |= 1U << component;
+        printf(",\"scope\":\"%s\",\"policy\":\"%s\"", policy_denied ? "requested_order" : "tested_order",
+               order_is_eligible(search) ? "eligible" : "excluded");
+        if (policy_denied) {
+            fputs(",\"reason\":\"policy_excluded\"", stdout);
         }
-        printf(",\"scope\":\"tested_order\",\"policy\":\"%s\"", allowed ? "eligible" : "excluded");
     }
     puts("}");
     return verdict;
@@ -681,11 +691,13 @@ static bool explicit_order(struct search *search, int components, char **names)
 int main(int argc, char **argv)
 {
     bool search_all = argc == 3 && strcmp(argv[1], "plan") == 0;
-    bool verify_order = argc >= 6 && strcmp(argv[1], "verify") == 0 &&
-        (strcmp(argv[3], "upgrade") == 0 || strcmp(argv[3], "rollback") == 0);
-    if (!search_all && !verify_order) {
+    bool gate = argc >= 4 && strcmp(argv[1], "gate") == 0;
+    bool replay = argc >= 6 && strcmp(argv[1], "verify") == 0;
+    bool valid_direction = argc >= 4 && (strcmp(argv[3], "upgrade") == 0 || strcmp(argv[3], "rollback") == 0);
+    if (!search_all && (!(gate || replay) || !valid_direction)) {
         fputs("Usage: rollout-proof plan MANIFEST\n"
-              "       rollout-proof verify MANIFEST upgrade|rollback COMPONENT...\n", stderr);
+              "       rollout-proof verify MANIFEST upgrade|rollback COMPONENT...\n"
+              "       rollout-proof gate MANIFEST upgrade|rollback [COMPONENT...]\n", stderr);
         return EXIT_FAILURE;
     }
     struct manifest manifest = {0};
@@ -696,8 +708,10 @@ int main(int argc, char **argv)
                              .direction = direction_names[UPGRADE]};
     struct search rollback = {.manifest = &manifest, .model = &manifest.model[ROLLBACK],
                               .direction = direction_names[ROLLBACK]};
-    struct search *selected = verify_order && strcmp(argv[3], "rollback") == 0 ? &rollback : &upgrade;
-    if (verify_order && !explicit_order(selected, argc - 4, argv + 4)) {
+    struct search *selected = !search_all && strcmp(argv[3], "rollback") == 0 ? &rollback : &upgrade;
+    bool search_direction = gate && argc == 4;
+    bool search_plan = search_all || search_direction;
+    if (!search_plan && !explicit_order(selected, argc - 4, argv + 4)) {
         fputs("Use every manifest component exactly once.\n", stderr);
         return EXIT_FAILURE;
     }
@@ -712,26 +726,38 @@ int main(int argc, char **argv)
     print_metrics(manifest.required, manifest.required_count);
     puts("}");
     enum verdict result;
-    if (search_all) {
+    if (search_plan) {
         struct rejection *evidence = manifest.prune_prefixes ? calloc(manifest.budget, sizeof(*evidence)) : NULL;
         if (manifest.prune_prefixes && !evidence) {
             perror("allocate prefix evidence");
             return EXIT_FAILURE;
         }
-        upgrade.rejections = rollback.rejections = evidence;
-        search_orders(&upgrade, 0, 0);
-        search_orders(&rollback, 0, 0);
-        free(evidence);
-        if (manifest.constrained || upgrade.budget_skips || rollback.budget_skips) {
-            print_model(&upgrade);
-            print_model(&rollback);
+        selected->rejections = evidence;
+        search_orders(selected, 0, 0);
+        if (search_all) {
+            rollback.rejections = evidence;
+            search_orders(&rollback, 0, 0);
         }
-        enum verdict forward = print_decision(&upgrade);
-        enum verdict backward = print_decision(&rollback);
-        result = forward > backward ? forward : backward;
+        free(evidence);
+        if (manifest.constrained || selected->budget_skips || (search_all && rollback.budget_skips)) {
+            print_model(selected);
+            if (search_all) {
+                print_model(&rollback);
+            }
+        }
+        result = print_decision(selected, false);
+        if (search_all) {
+            enum verdict backward = print_decision(&rollback, false);
+            if (backward > result) {
+                result = backward;
+            }
+        }
     } else {
-        check_order(selected, false, false);
-        result = print_decision(selected);
+        bool policy_denied = gate && !order_is_eligible(selected);
+        if (!policy_denied) {
+            check_order(selected, false, false);
+        }
+        result = print_decision(selected, policy_denied);
     }
     if (fflush(stdout) == EOF) {
         return EXIT_FAILURE;

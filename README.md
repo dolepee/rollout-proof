@@ -7,10 +7,10 @@ Rollout Proof rehearses process upgrades, rollbacks, and recovery on QNX OS 8.0.
 A clean source archive at [`162c3fb`](https://github.com/dolepee/rollout-proof/commit/162c3fbe47d2b5286d7fc98f61cea3f3a52ea13c) built and passed the full suite on QNX OS 8.0.0 in x86-64 QEMU. The [captured native log](evidence/qnx-8.0.0-hardened.txt) includes the live crash and recovery, the upstream Mosquitto brokers, the constraint audits, and the original rollback replay.
 
 ```sh
-python3 verify-report.py evidence/qnx-8.0.0-hardened.txt --require-reviewed --require-provenance --html rollout-report.html
+python3 verify-report.py evidence/qnx-8.0.0-hardened.txt --require-mqtt --require-provenance --html rollout-report.html
 ```
 
-This command verifies the recorded observations and writes a standalone report using Python 3. Use the build steps below to run a fresh rehearsal on QNX.
+This command requires the MQTT observations and writes a standalone report using Python 3. Use the Mosquitto codelab to run a fresh rehearsal with the same service.
 
 - **Live recovery.** The old writer accepted record 5. After the format change, the old reader rejected record 6. The same client recovered all eight IDs after a writer crash. The broken retry duplicated record 7.
 - **Watchdog.** The v1 watchdog restarted a v2 worker before it completed a unit. Watchdog-first upgrade and worker-first rollback both passed.
@@ -30,7 +30,7 @@ python3 verify-report.py build/qemu/output/evidence.log --require-reviewed --req
 
 When QEMU runs on a separate host, copy all three image files (`ifs.bin`, `disk-qemu`, and `disk-qemu.vmdk`) together to that host and point `run-image.sh` at their directory. Set `ROLLOUT_QEMU` to the emulator path if it is outside `PATH`. The source package requires your own licensed SDK and target build.
 
-The QNX boot runs the original parcel and spooler controls, the live spool and its broken retry, the independent watchdog workload, and both eight-component planner models with the same `rollout-proof` binary. The verifier recomputes stage verdicts and planner coverage from the evidence.
+The QNX boot runs the original parcel and spooler controls, the live spool and its broken retry, the independent watchdog workload, and both eight-component planner models with the same `rollout-proof` binary. The verifier recomputes stage verdicts and planner coverage from the evidence. The [Mosquitto codelab](examples/mqtt/README.md) adds the upstream brokers and checks their upgrade and rollback gates.
 
 Build from a clean Git checkout. When building from a Git archive, set `ROLLOUT_SOURCE_COMMIT` to the archive's full commit SHA. A native run records that source identity, the manifest digests, and the checker digest. The guest hashes the deployed checker with the SDK's OpenSSL utility. The verifier checks the target digest and compares the workload requirements and manifest digests with the checkout.
 
@@ -53,7 +53,9 @@ In a QNX guest with the binaries and workload manifests installed, run:
 ROLLOUT_SCRATCH=/data /system/rollout-proof/bin/rollout-proof verify /system/rollout-proof/workloads/live.conf upgrade handoff activate recover
 ```
 
-`plan` evaluates upgrade and rollback permutations. `verify` replays a single order. Exit 0 means all requested directions have a verified plan, exit 2 means a requested direction is blocked, and exit 3 means observations were inconclusive. Exit 1 indicates invalid usage or setup.
+`plan` evaluates upgrade and rollback permutations. `verify` replays a single order for diagnosis.
+
+For CI or a release check, run `rollout-proof gate MANIFEST upgrade|rollback [COMPONENT...]` on QNX. Supply the proposed order to enforce its precedence rules and rehearse it once. Omit the order to search for a passing plan in the selected direction. Exit 0 approves the tested order in that direction. Exit 2 blocks the requested direction or order. Exit 3 means the result is inconclusive, and exit 1 indicates invalid usage or setup. Keep the gate output with the tested artifacts and configuration.
 
 ## What the workloads prove
 
@@ -83,7 +85,7 @@ The planner searches one representative of each class of orders reachable by dec
 
 Disagreement, missing audit evidence, or exhaustion of the per-direction `budget` with work remaining returns exit 3 and withholds the affected plan. If all sampled orders fail and eligible orders remain untested, the checker also returns exit 3 with reason `untested_orders`. When an observed passing order exists but the recommendation is withheld, `tested_plan` retains that observation. The default budget is 200 adapter invocations.
 
-`verify` directly runs an explicit order and marks it `policy: excluded` when it falls outside the declared precedence rules. A manifest can use constraint planning or deterministic prefix pruning. Verdicts apply to the tested inputs, selected versions, and declared policy. A verified order has its own native run. The live spool verifies process-crash recovery and same-ID retry on the QNX guest. Its timing describes the test guest.
+`verify` directly runs an explicit order and marks it `policy: excluded` when it falls outside the declared precedence rules. A diagnostic replay can pass even when policy excludes the order. `gate` returns exit 2 with reason `policy_excluded` before launching the adapter in that case. A manifest can use constraint planning or deterministic prefix pruning. Verdicts apply to the tested inputs, selected versions, and declared policy. A verified order has its own native run. The live spool verifies process-crash recovery and same-ID retry on the QNX guest. Its timing describes the test guest.
 
 Run `python3 tests/test-planner.py` with a host C compiler and `python3 tests/test-evidence.py`. The regressions exercise hidden passing and failing orders, explicit replay outside policy, budget exhaustion, and changes that contradict the committed evidence.
 

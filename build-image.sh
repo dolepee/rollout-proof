@@ -87,6 +87,21 @@ if [ -x "$base/bin/rollout-mqtt" ]; then
     ROLLOUT_SCRATCH=/data "$checker" plan "$base/workloads/mqtt.conf"
     mqtt=$?
     printf 'ROLLOUT_PLAN_END=mqtt:%s\n' "$mqtt"
+    log_mqtt_gate() (
+        gate_events=$(ROLLOUT_SCRATCH=/data "$checker" gate "$base/workloads/mqtt.conf" "$@")
+        gate_status=$?
+        gate_decision=$(printf '%s\n' "$gate_events" | tail -n 1)
+        printf 'ROLLOUT_MQTT_GATE_%s=%s:%s\n' "$1" "$gate_status" "$gate_decision"
+        exit "$gate_status"
+    )
+    log_mqtt_gate upgrade broker subscriber
+    mqtt_upgrade=$?
+    log_mqtt_gate rollback
+    mqtt_rollback=$?
+    if [ "$mqtt_upgrade" -ne 0 ] || [ "$mqtt_rollback" -ne 2 ]; then
+        printf 'ROLLOUT_QEMU_STATUS=1\n'
+        exit 1
+    fi
 fi
 printf 'ROLLOUT_PLAN_BEGIN=pipeline\n'
 "$checker" plan "$base/workloads/pipeline.conf"

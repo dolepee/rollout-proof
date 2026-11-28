@@ -25,14 +25,23 @@ The build script checks the source archive hashes, compiles the unmodified broke
 
 ```sh
 ROLLOUT_MQTT_BROKERS="$PWD/build/mqtt-brokers" bash build-image.sh
-bash run-image.sh build/qemu-mqtt/output
+bash run-image.sh build/qemu-mqtt/output --require-mqtt
 python3 verify-report.py build/qemu-mqtt/output/evidence.log \
-    --require-reviewed --require-provenance --html rollout-report.html
+    --require-mqtt --require-provenance --html rollout-report.html
 ```
 
 The same Rollout Proof binary runs the fixture suite and the MQTT example. In the MQTT trial, the adapter publishes one retained message, stops the broker so it writes the database, and checks that a subscriber gets the exact original payload after a restart. The plan tries both orders of replacing the broker and switching the subscriber's MQTT protocol. Each candidate has independent scratch data.
 
-To run just this example in the booted guest, use `ROLLOUT_SCRATCH=/data /system/rollout-proof/bin/rollout-proof plan /system/rollout-proof/workloads/mqtt.conf`. Exit 2 is the expected release verdict for the tested downgrade.
+The guest also checks the release gates below. The log records their decisions as `ROLLOUT_MQTT_GATE_` lines. To repeat just the service decisions from a QNX guest shell, run:
+
+```sh
+base=/system/rollout-proof
+export ROLLOUT_SCRATCH=/data
+"$base/bin/rollout-proof" gate "$base/workloads/mqtt.conf" upgrade broker subscriber
+"$base/bin/rollout-proof" gate "$base/workloads/mqtt.conf" rollback
+```
+
+The upgrade returns 0 and approves the tested broker-first order. The rollback search returns 2 and blocks the downgrade after testing both orders. Use these exits when wiring a release check into CI. The rehearsal runner returns 0 after verifying the expected guest outcomes and the MQTT evidence.
 
 ## Read the decision
 

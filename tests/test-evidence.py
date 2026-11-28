@@ -10,6 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 CAPTURE = ROOT / "evidence/qnx-8.0.0-reviewed.txt"
+MQTT_CAPTURE = ROOT / "evidence/qnx-8.0.0-hardened.txt"
 
 
 class EvidenceTests(unittest.TestCase):
@@ -50,6 +51,27 @@ class EvidenceTests(unittest.TestCase):
         result = self.verify(CAPTURE.read_text().splitlines(), "--require-provenance")
         self.assertEqual(result.returncode, 1)
         self.assertIn("Missing build provenance", result.stderr)
+
+    def test_mqtt_gate_accepts_complete_mqtt_capture(self):
+        result = self.verify(MQTT_CAPTURE.read_text().splitlines(), "--require-mqtt", "--require-provenance")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_mqtt_gate_rejects_a_capture_missing_the_mqtt_run(self):
+        lines = MQTT_CAPTURE.read_text().splitlines()
+        begin = lines.index("ROLLOUT_PLAN_BEGIN=mqtt")
+        end = lines.index("ROLLOUT_PLAN_END=mqtt:2")
+        del lines[begin:end + 1]
+        result = self.verify(lines, "--require-reviewed", "--require-provenance")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing the required MQTT rehearsal", result.stderr)
+
+        index = next(index for index, line in enumerate(lines) if line.startswith("ROLLOUT_PROVENANCE="))
+        provenance = json.loads(lines[index].split("=", 1)[1])
+        del provenance["broker_sha256"]
+        lines[index] = "ROLLOUT_PROVENANCE=" + json.dumps(provenance)
+        result = self.verify(lines, "--require-mqtt", "--require-provenance")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing the required MQTT rehearsal", result.stderr)
 
 
 if __name__ == "__main__":

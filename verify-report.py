@@ -52,7 +52,7 @@ def verify_provenance(provenance, reports):
                 f"Manifest digest disagrees with the checkout for {workload}")
 
 
-def read_report(path, require_expanded=False, require_reviewed=False, require_provenance=False):
+def read_report(path, require_expanded=False, require_reviewed=False, require_provenance=False, require_mqtt=False):
     current = None
     reports = {}
     final = False
@@ -87,6 +87,8 @@ def read_report(path, require_expanded=False, require_reviewed=False, require_pr
             require(line == "ROLLOUT_QEMU_STATUS=0", "QNX guest reported a failed rehearsal")
             final = True
     require(final and current is None, "QNX guest did not finish the complete rehearsal")
+    if require_mqtt or (provenance is not None and "broker_sha256" in provenance):
+        require(set(reports) == MQTT_REHEARSALS, "QNX evidence is missing the required MQTT rehearsal or suite")
     allowed = [REVIEWED_REHEARSALS, MQTT_REHEARSALS]
     if not require_reviewed:
         allowed.append(EXPANDED_REHEARSALS)
@@ -472,9 +474,11 @@ def main():
     parser.add_argument("--require-expanded", action="store_true", help="require the expanded rehearsal suite")
     parser.add_argument("--require-reviewed", action="store_true", help="require the watchdog and expanded audit suite")
     parser.add_argument("--require-provenance", action="store_true", help="require source, checker and manifest identities")
+    parser.add_argument("--require-mqtt", action="store_true", help="require the full suite including the MQTT rehearsal")
     args = parser.parse_args()
     try:
-        reports = read_report(args.evidence, args.require_expanded, args.require_reviewed, args.require_provenance)
+        reports = read_report(args.evidence, args.require_expanded, args.require_reviewed, args.require_provenance,
+                              args.require_mqtt)
         verify(reports)
         if args.html:
             from report_html import render
