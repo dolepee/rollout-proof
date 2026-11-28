@@ -1,6 +1,6 @@
 # Rollout Proof for QNX
 
-Rollout Proof rehearses process upgrades, rollbacks, and recovery on QNX OS 8.0. It checks application outcomes in isolated trials and recommends a release order for the declared requirements. The live spool follows one client across writer replacements and identifies when retained data prevents rollback. The eight-component planner searches within deployment constraints and checks independence claims with native swap trials.
+Rollout Proof rehearses process upgrades, rollbacks, and recovery on QNX OS 8.0. Start with Mosquitto. The tested upgrade kept the retained message, both rollback orders failed after a database format change, and restarting the newer broker recovered both retained messages. The codelab shows the release decision, then how to reproduce it. [Mosquitto codelab](examples/mqtt/README.md)
 
 ## Verify the clean-checkout QNX run
 
@@ -13,9 +13,9 @@ python3 verify-report.py evidence/qnx-8.0.0-clean-checkout.txt --require-mqtt --
 
 This command verifies the suite, both MQTT gate receipts, and the broker recovery. Open the standalone `rollout-report.html` in a browser. The Mosquitto codelab shows how to rebuild the guests and replay the results. [Mosquitto codelab](examples/mqtt/README.md)
 
+- **Mosquitto.** Both tested upgrades preserved the retained message. Mosquitto 1.5.5 rejected the format-4 database written by 1.5.6, so both rollback orders were blocked. Restarting 1.5.6 recovered the retained messages accepted before and after the upgrade from the same database.
 - **Live recovery.** The old writer accepted record 5. After the format change, the old reader rejected record 6. The same client recovered all eight IDs after a writer crash. The broken retry duplicated record 7.
 - **Watchdog.** The v1 watchdog restarted a v2 worker before it completed a unit. Watchdog-first upgrade and worker-first rollback both passed.
-- **Mosquitto.** Both tested upgrades preserved the retained message. Mosquitto 1.5.5 rejected the format-4 database written by 1.5.6, so both rollback orders were blocked. Restarting 1.5.6 recovered the retained messages accepted before and after the upgrade from the same database.
 - **Planner coverage.** Per direction, 84 of the 6,720 policy-eligible orders ran on QNX, including 68 swap audits. The remaining 6,636 orders were unexecuted. The upgrade order passed its own trial. Rollback was inconclusive because eligible orders were left untested. A false independence declaration produced two counterexamples and the checker withheld a recommendation.
 
 ## Build and run in QEMU

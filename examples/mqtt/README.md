@@ -1,12 +1,29 @@
-# Rehearse a Mosquitto upgrade and rollback on QNX 8
+# Verify a Mosquitto upgrade and recovery on QNX 8
 
-An MQTT broker can keep the last message for a topic so future subscribers can retrieve it. This exercise rehearses an Eclipse Mosquitto upgrade, tests a downgrade, and recovers two retained messages after the older broker refuses the database.
+Mosquitto 1.5.5 and 1.5.6 both passed their matched-version smoke checks on QNX. The upgrade worked, but 1.5.5 could no longer start after 1.5.6 had saved new data. In this codelab, you'll verify the release decision and recover both retained messages from the same database.
 
-You will run the published Mosquitto 1.5.5 and 1.5.6 brokers. Those releases straddle a persistent database format change. The exercise uses historical releases inside a QNX QEMU guest, with the brokers bound to loopback.
+## Start with the recorded result
+
+| Release decision | What the QNX guest observed |
+| --- | --- |
+| Approve the broker-first upgrade | Mosquitto 1.5.6 opened the format 3 database and delivered the retained message. The gate exited 0. |
+| Block both rollback orders | After 1.5.6 saved format 4, 1.5.5 exited 1 and delivered no retained message. The gate exited 2. |
+| Recover by restarting 1.5.6 | Two fresh subscribers received both exact messages, including one accepted after the upgrade. The database hash matched across the failed rollback and restart. |
+
+From the repository root, verify the recorded run. Open `rollout-report.html` and select **Mosquitto** in the report navigation to inspect both gate receipts and the recovered payloads.
+
+```sh
+python3 verify-report.py evidence/qnx-8.0.0-clean-checkout.txt --require-mqtt --require-provenance \
+    --mqtt-recovery evidence/qnx-8.0.0-mqtt-recovery.txt --html rollout-report.html
+```
+
+The native replay below uses the published Mosquitto 1.5.5 and 1.5.6 releases, which straddle a persistent database format change. Both brokers bind to loopback inside the QNX QEMU guest.
 
 ## Build the two brokers
 
-Use an x86-64 Linux build host with QNX SDP 8.0, the QNX SQLite Database package used by the full Rollout Proof suite, and an installation of QEMU for the runtime test. From the Rollout Proof checkout, source the SDP environment, then get the upstream source archives.
+Use an x86-64 Linux build host with QNX SDP 8.0 and the QNX SQLite Database package. The runtime host needs QEMU, Perl, and Python 3. From a clean Rollout Proof checkout, source the SDP environment and get the upstream source archives.
+
+For a source-archive handoff, verify the supplied checksums and keep `source-commit.txt` beside the unpacked `source` directory. From inside `source`, run `export ROLLOUT_SOURCE_COMMIT="$(cat ../source-commit.txt)"` before building the guest. This supplies the build's provenance when the SDK host has no Git checkout. If that host is offline, download the two broker archives on a networked machine and transfer them to `build/mqtt-archives`.
 
 ```sh
 . "$HOME/qnx800/qnxsdp-env.sh"
@@ -43,11 +60,7 @@ export ROLLOUT_SCRATCH=/data
 
 To replay both gates on the same image, rerun `bash run-image.sh build/qemu-mqtt/output --require-mqtt` on the host. The fresh `evidence.log` records the decisions as `ROLLOUT_MQTT_GATE_` lines. The runner returns 0 after verifying the expected guest outcomes, including both gate receipts.
 
-## Read the decision
-
-In the upgrade trials, the newer broker loads a format-3 database and delivers the original message. The gate approves the tested broker-first order with exit 0. The rollback trials start from a format-4 database. The older broker rejects it and the subscriber receives no retained message. The rollback gate tests both orders and returns exit 2.
-
-Open the Mosquitto section in `rollout-report.html` to see both gate decisions and their exit codes. In the raw observations, `saved_db_format` comes from the database header and `retained_match` comes from MQTT delivery. Use the [clean-checkout capture](../../evidence/qnx-8.0.0-clean-checkout.txt) to inspect the verified results without a fresh guest run.
+In the raw gate observations, `saved_db_format` comes from the database header and `retained_match` comes from MQTT delivery. [Recorded gate evidence](../../evidence/qnx-8.0.0-clean-checkout.txt)
 
 ## Recover after the rejected downgrade
 
