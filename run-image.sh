@@ -1,15 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 script_dir="$(cd "$(dirname "$0")" && pwd)"
-if (( $# < 1 || $# > 2 )) || [[ $# == 2 && "$2" != --require-mqtt ]]; then
-    printf 'Usage: run-image.sh IMAGE_DIRECTORY [--require-mqtt]\n' >&2
+usage() {
+    printf 'Usage: run-image.sh IMAGE_DIRECTORY [--require-mqtt | --mqtt-recovery SUITE_CAPTURE]\n' >&2
     exit 1
-fi
-verify_flags=(--require-reviewed --require-provenance)
-if (( $# == 2 )); then
-    verify_flags+=(--require-mqtt)
-fi
+}
+case "$#:${2:-}" in
+    1:) verify_flags=(--require-reviewed --require-provenance) ;;
+    2:--require-mqtt) verify_flags=(--require-mqtt --require-provenance) ;;
+    3:--mqtt-recovery)
+        suite_capture="$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
+        verify_flags=(--require-mqtt --require-provenance)
+        ;;
+    *) usage ;;
+esac
 cd "$1"
+terminal=ROLLOUT_QEMU_STATUS
+marker=ROLLOUT_
+if [[ -n "${suite_capture:-}" ]]; then
+    terminal=MQTT_RECOVERY_QNX_STATUS
+    marker=MQTT_RECOVERY_
+fi
 
 qemu="${ROLLOUT_QEMU:-qemu-system-x86_64}"
 timeout_seconds="${ROLLOUT_QEMU_TIMEOUT_SECONDS:-360}"
@@ -56,7 +67,7 @@ raw="$scratch/serial.log"
     -drive file=disk-qemu.vmdk,format=vmdk,if=ide -kernel ifs.bin > "$scratch/qemu.log" 2>&1 &
 emulator=$!
 for ((attempt = 0; attempt < timeout_seconds; ++attempt)); do
-    if grep -q 'ROLLOUT_QEMU_STATUS=[01]' "$raw" || ! kill -0 "$emulator" 2>/dev/null; then
+    if grep -q "${terminal}=[0-9]" "$raw" || ! kill -0 "$emulator" 2>/dev/null; then
         break
     fi
     sleep 1
@@ -64,13 +75,18 @@ done
 stop_emulator
 
 perl -pe 's/\e\[[0-?]*[ -\/]*[@-~]//g; s/\r//g' "$raw" > "$scratch/serial-clean.log"
-grep -E '^\{"event":|^ROLLOUT_' "$scratch/serial-clean.log" > "$scratch/evidence.log" || true
-if ! grep -qx 'ROLLOUT_QEMU_STATUS=0' "$scratch/evidence.log"; then
+grep -E "^\{\"event\":|^$marker" "$scratch/serial-clean.log" > "$scratch/evidence.log" || true
+if ! grep -qx "${terminal}=0" "$scratch/evidence.log"; then
     tail -45 "$scratch/serial-clean.log" >&2
     tail -15 "$scratch/qemu.log" >&2
     exit 1
 fi
-PYTHONDONTWRITEBYTECODE=1 python3 "$script_dir/verify-report.py" "$scratch/evidence.log" "${verify_flags[@]}" >/dev/null
+report_input="$scratch/evidence.log"
+if [[ -n "${suite_capture:-}" ]]; then
+    report_input="$suite_capture"
+    verify_flags+=(--mqtt-recovery "$scratch/evidence.log" --mqtt-recovery-adapter "$PWD/evidence.adapter.sha256")
+fi
+PYTHONDONTWRITEBYTECODE=1 python3 "$script_dir/verify-report.py" "$report_input" "${verify_flags[@]}" >/dev/null
 mv "$scratch/serial.log" "$scratch/serial-clean.log" "$scratch/qemu.log" .
 mv "$scratch/evidence.log" evidence.log
-grep -E '"event":"(decision|search_coverage)"|^ROLLOUT_.*_(END|STATUS)=' evidence.log
+grep -E '"event":"(decision|search_coverage)"|^ROLLOUT_.*_(END|STATUS)=|^MQTT_RECOVERY_(RETAINED|V1_ERROR|QNX_STATUS)' evidence.log

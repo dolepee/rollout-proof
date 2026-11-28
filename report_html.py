@@ -65,7 +65,34 @@ def pruning_rows(spooler):
         for row in events(spooler, "pruned"))
 
 
-def expanded_sections(reports):
+def mqtt_recovery_section(recovery):
+    if recovery is None:
+        return ""
+    checkpoint = recovery["checkpoint"]
+    payloads = "".join(f'<tr><th scope="row"><code>{safe(row["topic"])}</code></th>'
+                       f'<td><code>{safe(row["payload"])}</code></td></tr>' for row in recovery["subscribers"])
+    return f"""
+    <div class="recovery-proof">
+    <h3 id="mqtt-recovery">Recover both messages by restarting 1.5.6</h3>
+    <p>In a separate native QNX rehearsal, the old broker acknowledged the first retained message.
+    After the upgrade, 1.5.6 acknowledged a second message and saved both to format {safe(checkpoint["format"])}.
+    The downgrade exited {safe(recovery["rollback_exit"])}. Restarting 1.5.6 on the same database recovered both payloads.
+    Two fresh subscriber processes verified delivery. Both publishes preceded the downgrade.</p>
+    <table class="gate-results"><caption>Retained payloads recovered after restart</caption>
+      <thead><tr><th scope="col">Topic</th><th scope="col">Payload</th></tr></thead>
+      <tbody>{payloads}</tbody>
+    </table>
+    <details>
+      <summary>Inspect the unchanged database and native recovery log</summary>
+      <p>Path <code>{safe(checkpoint["path"])}</code>, device {safe(checkpoint["device"])},
+      inode {safe(checkpoint["inode"])} and SHA-256 <code>{safe(checkpoint["sha256"])}</code>
+      matched across all four observations around the failed downgrade and restart.</p>
+      <pre><code>{safe(recovery["capture"])}</code></pre>
+    </details>
+    </div>"""
+
+
+def expanded_sections(reports, mqtt_recovery=None):
     if ("REPLAY", "live") not in reports:
         return ""
     live = reports["REPLAY", "live"]
@@ -114,6 +141,7 @@ def expanded_sections(reports):
     (exit {safe(rollback["broker_exit"])}). The subscriber received no retained message.
     The same checker tried both orders in each direction.</p>
     {gate_summary}
+    {mqtt_recovery_section(mqtt_recovery)}
   </section>"""
     coverage_rows = ""
     for row in events(pipeline, "search_coverage"):
@@ -165,7 +193,7 @@ def expanded_sections(reports):
   </section>"""
 
 
-def render(reports):
+def render(reports, mqtt_recovery=None):
     parcel = reports["PLAN", "parcel"]
     spooler = reports["PLAN", "spooler"]
     replay = reports["REPLAY", "spooler"]
@@ -185,7 +213,7 @@ def render(reports):
                     for row in [{"rehearsal": key[0], "status": report["status"]}, *report["events"],
                                 *({"event": "gate_receipt", **gate} for gate in report.get("gates", {}).values())])
     css = Path(__file__).with_name("report.css").read_text(encoding="utf-8")
-    expanded = expanded_sections(reports)
+    expanded = expanded_sections(reports, mqtt_recovery)
     expansion_nav = '<a href="#live">Release decision</a>' if expanded else ""
     if ("PLAN", "mqtt") in reports:
         expansion_nav += '<a href="#mqtt">Mosquitto</a>'

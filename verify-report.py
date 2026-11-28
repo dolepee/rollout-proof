@@ -510,14 +510,25 @@ def main():
     parser.add_argument("--require-reviewed", action="store_true", help="require the watchdog and expanded audit suite")
     parser.add_argument("--require-provenance", action="store_true", help="require source, checker and manifest identities")
     parser.add_argument("--require-mqtt", action="store_true", help="require the MQTT rehearsal and both gate receipts")
+    parser.add_argument("--mqtt-recovery", type=Path, metavar="CAPTURE", help="verify a separate MQTT recovery capture")
+    parser.add_argument("--mqtt-recovery-adapter", type=Path, metavar="CHECKSUM",
+                        help="override the recovery capture's .adapter.sha256 sidecar path")
     args = parser.parse_args()
+    if args.mqtt_recovery_adapter and not args.mqtt_recovery:
+        parser.error("--mqtt-recovery-adapter requires --mqtt-recovery")
+    recovery = None
     try:
-        reports = read_report(args.evidence, args.require_expanded, args.require_reviewed, args.require_provenance,
-                              args.require_mqtt)
+        reports = read_report(args.evidence, args.require_expanded, args.require_reviewed,
+                              args.require_provenance or args.mqtt_recovery is not None,
+                              args.require_mqtt or args.mqtt_recovery is not None)
         verify(reports)
+        if args.mqtt_recovery:
+            from mqtt_recovery import verify_recovery
+            adapter_hash = args.mqtt_recovery_adapter or args.mqtt_recovery.with_suffix(".adapter.sha256")
+            recovery = verify_recovery(args.mqtt_recovery, adapter_hash, reports["PLAN", "mqtt"]["provenance"])
         if args.html:
             from report_html import render
-            args.html.write_text(render(reports), encoding="utf-8")
+            args.html.write_text(render(reports, mqtt_recovery=recovery), encoding="utf-8")
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f"FAIL: {error}\n")
     print("PASS: one QNX checker verified parcel routing and found two spooler upgrade orders.")
@@ -532,6 +543,8 @@ def main():
         print("PASS: Mosquitto preserved retained MQTT data during upgrade; the old broker rejected the newer checkpoint.")
         if "gates" in reports["PLAN", "mqtt"]:
             print("PASS: native MQTT gate receipts confirm upgrade approval (exit 0) and rollback denial (exit 2).")
+    if recovery:
+        print("PASS: after the rejected downgrade, Mosquitto 1.5.6 recovered both retained payloads from the same checkpoint.")
 
 
 if __name__ == "__main__":

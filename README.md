@@ -4,17 +4,18 @@ Rollout Proof rehearses process upgrades, rollbacks, and recovery on QNX OS 8.0.
 
 ## Verify the clean-checkout QNX run
 
-The [clean-checkout capture](evidence/qnx-8.0.0-clean-checkout.txt) records the full suite on QNX OS 8.0.0 in x86-64 QEMU, including both native Mosquitto gate decisions. The report leads with the live spool decision. Rollback worked through record 5. After the format switch, roll-forward recovery preserved all eight records.
+The [clean-checkout capture](evidence/qnx-8.0.0-clean-checkout.txt) records the full suite on QNX OS 8.0.0 in x86-64 QEMU, including both native Mosquitto gate decisions. A separate [recovery capture](evidence/qnx-8.0.0-mqtt-recovery.txt) shows both retained messages coming back after the old broker rejected rollback and 1.5.6 restarted on the same database.
 
 ```sh
-python3 verify-report.py evidence/qnx-8.0.0-clean-checkout.txt --require-mqtt --require-provenance --html rollout-report.html
+python3 verify-report.py evidence/qnx-8.0.0-clean-checkout.txt --require-mqtt --require-provenance \
+    --mqtt-recovery evidence/qnx-8.0.0-mqtt-recovery.txt --html rollout-report.html
 ```
 
-This command verifies the MQTT trials and both native gate receipts, then writes a standalone HTML report. Open `rollout-report.html` in a browser. The report includes the source commit and the checker hash. Follow the [Mosquitto codelab](examples/mqtt/README.md) to rebuild the guest and replay both gates.
+This command verifies the MQTT trials, both gate receipts, and the recovery sequence. Open the standalone `rollout-report.html` in a browser. The report includes the source commit, the checker hash, and the verified MQTT payloads. Follow the [Mosquitto codelab](examples/mqtt/README.md) to rebuild the guests and replay the gates and recovery.
 
 - **Live recovery.** The old writer accepted record 5. After the format change, the old reader rejected record 6. The same client recovered all eight IDs after a writer crash. The broken retry duplicated record 7.
 - **Watchdog.** The v1 watchdog restarted a v2 worker before it completed a unit. Watchdog-first upgrade and worker-first rollback both passed.
-- **Mosquitto.** Both tested upgrades preserved the retained message. Mosquitto 1.5.5 rejected the format-4 database written by 1.5.6, so both rollback orders were blocked.
+- **Mosquitto.** Both tested upgrades preserved the retained message. Mosquitto 1.5.5 rejected the format-4 database written by 1.5.6, so both rollback orders were blocked. Restarting 1.5.6 recovered the retained messages accepted before and after the upgrade from the same database.
 - **Planner coverage.** Per direction, 84 of the 6,720 policy-eligible orders ran on QNX, including 68 swap audits. The remaining 6,636 orders were unexecuted. The upgrade order passed its own trial. Rollback was inconclusive because eligible orders were left untested. A false independence declaration produced two counterexamples and the checker withheld a recommendation.
 
 ## Build and run in QEMU

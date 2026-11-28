@@ -48,6 +48,7 @@ table { width: 100%; border-collapse: collapse; text-align: left; overflow-wrap:
 .gate-results { margin-top: 1rem; font-variant-numeric: tabular-nums; }
 .gate-results caption { text-align: left; font-weight: 650; }
 .gate-results .status { margin-right: .35rem; }
+.recovery-proof { margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
 th, td { padding: .6rem .55rem; vertical-align: top; border-bottom: 1px solid var(--line); }
 thead { color: var(--muted); font-size: .79rem; }
 tbody tr:last-child > * { border-bottom: 0; }
