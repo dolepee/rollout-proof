@@ -3,6 +3,7 @@
 
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 CAPTURE = ROOT / "evidence/qnx-8.0.0-reviewed.txt"
 MQTT_CAPTURE = ROOT / "evidence/qnx-8.0.0-hardened.txt"
+VERIFIED_SUITE = ROOT / "evidence/qnx-8.0.0-clean-checkout.txt"
+RECOVERY_CAPTURE = ROOT / "evidence/qnx-8.0.0-mqtt-recovery.txt"
 MQTT_GATE_LINES = (
     'ROLLOUT_MQTT_GATE_upgrade=0:{"event":"decision","workload":"mqtt","direction":"upgrade","verdict":"verified",'
     '"plan":"broker,subscriber","verified":1,"blocked":0,"inconclusive":0,"pruned":0,'
@@ -121,6 +124,39 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("missing the required MQTT rehearsal", result.stderr)
 
+    def test_verified_mqtt_recovery_is_in_the_report(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            html = Path(temporary) / "report.html"
+            result = subprocess.run([sys.executable, str(ROOT / "verify-report.py"), str(VERIFIED_SUITE),
+                                     "--mqtt-recovery", str(RECOVERY_CAPTURE), "--html", str(html)],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("recovered both retained payloads from the same checkpoint", result.stdout)
+            self.assertIn("<caption>Retained payloads recovered after restart</caption>", html.read_text())
+
+    def test_mqtt_recovery_rejects_missing_or_inconsistent_evidence(self):
+        original = RECOVERY_CAPTURE.read_text()
+        cases = (
+            (r"^MQTT_RECOVERY_RETAINED phase=roll-forward [^\n]*topic=rollout-proof/after [^\n]*\n",
+             "", "Two independent subscribers did not recover"),
+            (r"^(MQTT_RECOVERY_DATABASE phase=after_v2_restart [^\n]*sha256=)[0-9a-f]+",
+             r"\g<1>" + "0" * 64, "database identity or contents changed"),
+            (r"^MQTT_RECOVERY_BINARY_rollout-proof=[0-9a-f]+",
+             "MQTT_RECOVERY_BINARY_rollout-proof=" + "0" * 64, "Unexpected guest hash for rollout-proof"),
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            capture = Path(temporary) / "changed.txt"
+            checksum = RECOVERY_CAPTURE.with_suffix(".adapter.sha256")
+            for pattern, replacement, message in cases:
+                with self.subTest(message=message):
+                    changed, count = re.subn(pattern, replacement, original, flags=re.MULTILINE)
+                    self.assertEqual(count, 1)
+                    capture.write_text(changed)
+                    result = subprocess.run([sys.executable, str(ROOT / "verify-report.py"), str(VERIFIED_SUITE),
+                                             "--mqtt-recovery", str(capture), "--mqtt-recovery-adapter", str(checksum)],
+                                            capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn(message, result.stderr)
 
 if __name__ == "__main__":
     unittest.main()

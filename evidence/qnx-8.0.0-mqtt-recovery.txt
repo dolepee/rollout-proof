@@ -1,0 +1,27 @@
+MQTT_RECOVERY_TARGET=QNX 8.0.0 x86pc
+MQTT_RECOVERY_BINARY_rollout-proof=b9b8766753513f1f39385b5d9fbfb75fd99057b5a05be66b66db58a32bb3f956
+MQTT_RECOVERY_BINARY_mosquitto-v1=1b964697a61818ccee919347abdbc13e98a68f6adcd3f8a90291198dda690473
+MQTT_RECOVERY_BINARY_mosquitto-v2=083027ba47eb1eed9080d760b026c7b34aaf331479940d22be056d03dd6c7f5e
+MQTT_RECOVERY_BINARY_rollout-mqtt-recovery=a8222e80a420d51e9d86532a13a37415afc2c4b6ee36a6a230255e99db5a18a7
+{"event":"rehearsal","workload":"mqtt-recovery","os":"QNX","release":"8.0.0","expected":{"phase_ok":1}}
+MQTT_RECOVERY_PUBACK broker=v1 topic=rollout-proof/before payload=retained-before-v2
+MQTT_RECOVERY_RETAINED phase=v1-baseline pid=421910 broker=v1 topic=rollout-proof/before payload=retained-before-v2
+MQTT_RECOVERY_RETAINED phase=upgrade pid=434198 broker=v2 topic=rollout-proof/before payload=retained-before-v2
+MQTT_RECOVERY_PUBACK broker=v2 topic=rollout-proof/after payload=accepted-by-v2-after-upgrade
+MQTT_RECOVERY_RETAINED phase=checkpoint pid=438294 broker=v2 topic=rollout-proof/before payload=retained-before-v2
+MQTT_RECOVERY_RETAINED phase=checkpoint pid=442390 broker=v2 topic=rollout-proof/after payload=accepted-by-v2-after-upgrade
+MQTT_RECOVERY_DATABASE phase=before_v1_attempt format=4 device=1036 inode=75 sha256=289b1601765a73f83c6ef20229dd92570168da958eb2f0e7600d393603d854b9 path=/data/rollout-mqtt.JaFSwQ/mosquitto.db
+MQTT_RECOVERY_V1_ERROR 1795884151: Error: Unsupported persistent database format version 4 (need version 3).
+MQTT_RECOVERY_DATABASE phase=after_v1_rejection format=4 device=1036 inode=75 sha256=289b1601765a73f83c6ef20229dd92570168da958eb2f0e7600d393603d854b9 path=/data/rollout-mqtt.JaFSwQ/mosquitto.db
+MQTT_RECOVERY_DATABASE phase=before_v2_restart format=4 device=1036 inode=75 sha256=289b1601765a73f83c6ef20229dd92570168da958eb2f0e7600d393603d854b9 path=/data/rollout-mqtt.JaFSwQ/mosquitto.db
+MQTT_RECOVERY_RETAINED phase=roll-forward pid=487446 broker=v2 topic=rollout-proof/before payload=retained-before-v2
+MQTT_RECOVERY_RETAINED phase=roll-forward pid=491542 broker=v2 topic=rollout-proof/after payload=accepted-by-v2-after-upgrade
+MQTT_RECOVERY_DATABASE phase=after_v2_restart format=4 device=1036 inode=75 sha256=289b1601765a73f83c6ef20229dd92570168da958eb2f0e7600d393603d854b9 path=/data/rollout-mqtt.JaFSwQ/mosquitto.db
+{"event":"step","workload":"mqtt-recovery","direction":"upgrade","order":"handoff,checkpoint,attempt-rollback,recover","step":0,"component":"baseline","verdict":"verified","first_failed_metric":"","observed":{"phase_ok":1,"broker_ready":1,"retained_before_match":1,"retained_after_match":0,"broker_version":1,"saved_db_format":3,"broker_exit":0,"unsupported_database":0,"same_checkpoint":0,"publishes_before":1,"publishes_after":0}}
+{"event":"step","workload":"mqtt-recovery","direction":"upgrade","order":"handoff,checkpoint,attempt-rollback,recover","step":1,"component":"handoff","verdict":"verified","first_failed_metric":"","observed":{"phase_ok":1,"broker_ready":1,"retained_before_match":1,"retained_after_match":0,"broker_version":2,"saved_db_format":3,"broker_exit":0,"unsupported_database":0,"same_checkpoint":0,"publishes_before":1,"publishes_after":0}}
+{"event":"step","workload":"mqtt-recovery","direction":"upgrade","order":"handoff,checkpoint,attempt-rollback,recover","step":2,"component":"checkpoint","verdict":"verified","first_failed_metric":"","observed":{"phase_ok":1,"broker_ready":0,"retained_before_match":1,"retained_after_match":1,"broker_version":2,"saved_db_format":4,"broker_exit":0,"unsupported_database":0,"same_checkpoint":0,"publishes_before":1,"publishes_after":1}}
+{"event":"step","workload":"mqtt-recovery","direction":"upgrade","order":"handoff,checkpoint,attempt-rollback,recover","step":3,"component":"attempt-rollback","verdict":"verified","first_failed_metric":"","observed":{"subscriber_could_connect":0,"phase_ok":1,"broker_ready":0,"retained_before_match":0,"retained_after_match":0,"broker_version":1,"saved_db_format":4,"broker_exit":1,"unsupported_database":1,"same_checkpoint":1,"publishes_before":1,"publishes_after":1}}
+{"event":"step","workload":"mqtt-recovery","direction":"upgrade","order":"handoff,checkpoint,attempt-rollback,recover","step":4,"component":"recover","verdict":"verified","first_failed_metric":"","observed":{"phase_ok":1,"broker_ready":1,"retained_before_match":1,"retained_after_match":1,"broker_version":2,"saved_db_format":4,"broker_exit":0,"unsupported_database":0,"same_checkpoint":1,"publishes_before":1,"publishes_after":1}}
+{"event":"trial","workload":"mqtt-recovery","direction":"upgrade","order":"handoff,checkpoint,attempt-rollback,recover","verdict":"verified"}
+{"event":"decision","workload":"mqtt-recovery","direction":"upgrade","verdict":"verified","plan":"handoff,checkpoint,attempt-rollback,recover","verified":1,"blocked":0,"inconclusive":0,"pruned":0,"scope":"tested_order","policy":"eligible"}
+MQTT_RECOVERY_QNX_STATUS=0
