@@ -2,6 +2,26 @@
 
 Rollout Proof rehearses process upgrades, rollbacks, and recovery on QNX OS 8.0. Start with Mosquitto. The tested upgrade kept the retained message, both rollback orders failed after a database format change, and restarting the newer broker recovered both retained messages. The codelab shows the release decision, then how to reproduce it. [Mosquitto codelab](examples/mqtt/README.md)
 
+## Verify it without a QNX licence
+
+A judge or reviewer with only Python 3 can recompute the entire decision from
+the recorded evidence. No SDK, no QEMU:
+
+```sh
+python3 verify-report.py evidence/qnx-8.0.0-clean-checkout.txt --require-mqtt --require-provenance \
+    --mqtt-recovery evidence/qnx-8.0.0-mqtt-recovery.txt --html rollout-report.html
+```
+
+Expected: nine `PASS` lines and exit 0. Full walkthrough: [docs/using-rollout-proof.md](docs/using-rollout-proof.md).
+
+## Point it at your own components
+
+[Using Rollout Proof on your release](docs/using-rollout-proof.md) documents the
+manifest directives, the adapter contract (`<adapter> upgrade|rollback
+<component>...`, observations printed as `step metric value`), and the exit
+codes (`0` verified, `2` blocked, `3` inconclusive). Start from
+`workloads/mqtt.conf` and swap the adapter.
+
 ## Verify the clean-checkout QNX run
 
 The [clean-checkout capture](evidence/qnx-8.0.0-clean-checkout.txt) records the full suite on QNX OS 8.0.0 in x86-64 QEMU, including both native Mosquitto gate decisions. A separate [recovery capture](evidence/qnx-8.0.0-mqtt-recovery.txt) shows both retained messages coming back after the old broker rejected rollback and 1.5.6 restarted on the same database.
