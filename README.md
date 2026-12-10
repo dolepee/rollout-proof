@@ -4,15 +4,13 @@ Rollout Proof rehearses process upgrades, rollbacks, and recovery on QNX OS 8.0.
 
 ## Verify it without a QNX licence
 
-A judge or reviewer with only Python 3 can recompute the entire decision from
-the recorded evidence. No SDK, no QEMU:
+Check the three recorded recovery choices with Python 3. No SDK, simulator or network access is needed:
 
 ```sh
-python3 verify-report.py evidence/qnx-8.0.0-clean-checkout.txt --require-mqtt --require-provenance \
-    --mqtt-recovery evidence/qnx-8.0.0-mqtt-recovery.txt --html rollout-report.html
+python3 verify-recovery-choices.py
 ```
 
-Expected: nine `PASS` lines and exit 0. Full walkthrough: [docs/using-rollout-proof.md](docs/using-rollout-proof.md).
+The in-place downgrade recovered **0/2** retained messages; the pre-upgrade backup started but recovered **1/2**; restarting the newer broker on the existing checkpoint recovered **2/2**. The tool verifies the original suite **and** a separate backup comparison; it does not run a new QNX guest. See [which evidence it checked](docs/recovery-choices.md).
 
 ## Point it at your own components
 
