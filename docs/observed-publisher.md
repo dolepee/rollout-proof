@@ -27,7 +27,7 @@ The source used Mosquitto 2.1.4. These are [upstream November 17, 2026 releases]
 
 ## 1. Build a disposable target
 
-Skip this section if the owner of the lab already supplied you with the three guest files, its two generated profiles and a trusted build record. Never substitute hashes from a failing image.
+If the lab owner supplied you with the three guest files, both generated profiles and a trusted build record, skip the compilation and continue at the QEMU host setup below. Never substitute hashes from a failing image.
 
 Build on x86_64 Linux with a licensed [QNX SDP 8.0 installation](https://www.qnx.com/developers/docs/8.0/com.qnx.doc.qnxsdp.quickstart/topic/install_host.html) and its x86_64 development tools, standard QEMU image components and OpenSSL 3 libraries. The recipe uses Bash, GNU make, sha256sum, tar, Python 3, qcc, ntox86_64-ar and mkqnximage. No CMake, SQLite package or system installation of cJSON is needed by this recipe. On an offline build machine, transfer the four public inputs from a connected host instead. The script checks their exact digests before compiling.
 
@@ -49,6 +49,8 @@ Adjust the SDK path if needed. Run in a simple directory without spaces and use 
 
 Record the build hashes separately. The script creates **receipt.publisher.json** and **receipt.target.json** in `build/current`. Review the version and hash fields against that record. Rebuilds can have different image hashes. The profiles checked into `examples/publisher/` identify the original recording, not every rebuild.
 
+### QEMU host setup
+
 On the QEMU host use Python 3.10+, a POSIX shell and `qemu-system-x86_64` (tested on macOS with QEMU 11.1.3). Within your licensing terms, keep the generated profiles under `build/current/` and the three files `ifs.bin`, `disk-qemu` and `disk-qemu.vmdk` together under `build/current/mqtt-lab/output/`. Never publish a guest image or include credentials or private data in it. The guest needs the standard developer serial console, GNU awk with TCP support, base64, sleep and timeout. Its startup script prints a readiness marker and starts **no** broker.
 
 ```sh
@@ -60,7 +62,52 @@ for file in ifs.bin disk-qemu disk-qemu.vmdk; do
 done
 ```
 
-## 2. Approve inputs before observing
+## 2. Test one requested plan
+
+Prepare [Eclipse Paho 2.1.0](https://pypi.org/project/paho-mqtt/2.1.0/) once on the QEMU host. This wheel stays under `build/`. There is no pip installation.
+
+```sh
+mkdir -p build
+curl --fail --location --proto '=https' \
+  'https://files.pythonhosted.org/packages/c4/cb/00451c3cf31790287768bb12c6bec834f5d292eaf3022afc88e14b8afc94/paho_mqtt-2.1.0-py3-none-any.whl' \
+  --output build/paho.whl
+python3 -c 'from hashlib import sha256; from pathlib import Path; raise SystemExit(sha256(Path("build/paho.whl").read_bytes()).hexdigest() != "6db9ba9b34ed5bc6b6e3812718c7e06e2fd7444540df2455d2c51bd58808feee")'
+```
+
+Stop if the checksum fails. Keep your own record of the approved build and review the [standalone publisher](../examples/publisher/receipt-app.py), generated source profile and [independent operator requirements](../examples/publisher/receipt.requirements.json). The policy says what the application needs, including which settings must be absent. It is **not** a list of writes to send.
+
+Run this in a single terminal from the checkout. It starts two isolated guests in sequence, not a deployment:
+
+```sh
+python3 rollback.py gate --publisher build/current/receipt.publisher.json \
+  --requirements examples/publisher/receipt.requirements.json \
+  --app examples/publisher/receipt-app.py --plan backup-positive --out build/positive
+```
+
+1. Compare the starting and required settings, plan, publisher and build hashes against your own records. Type `START` only if correct. This runs **trusted Python code on the host**. The gate waits for the socket, starts the application, checks the broker acknowledgements and restarts the source.
+2. Review the observed changes and frozen contract. For this publisher, the third update must delete `station/banner`. Type `REHEARSE` only if the contract is correct. A missing final acknowledgement, incomplete session or failed client stops before the destination trial.
+3. Read the row for **your requested plan**. Here `station/banner: deleted value returned` means HOLD (exit 2), even though a different plan qualified. Save the printed **Gate receipt SHA256** outside the output directory. Use a new output directory for every attempt.
+
+Try the safer alternative by changing **both** `--plan backup-journal` and `--out build/full` on the same command. The complete journal should qualify (exit 0) after restart. Only that requested plan qualified in that particular rehearsal. A STOP (exit 3) means there is no trustworthy decision. Neither exit 0 nor the repeat lock is permission to deploy.
+
+### Check both recordings offline
+
+A teammate with the gate directory and the separately saved gate receipt can check both guests without a licensed SDK, app, wheel or network. Set `RECEIPT` to that original digest, **not** a new hash of the files being checked. For the positive only run:
+
+```sh
+python3 rollback.py check-gate --record build/positive --plan backup-positive \
+  --receipt "${RECEIPT:?Set RECEIPT to the independently saved gate digest}"
+```
+
+This replays the evidence and returns the same exit code. Append `--json` for a machine readable decision. A different requested plan, altered export or incomplete recording means STOP. The gate digest binds the plan, script hash, input hashes, source receipt, contract and destination receipt. It is **not** a signature and cannot identify the author or vouch for a compromised lab.
+
+### Repeat the run or use your own publisher
+
+* To repeat the exact experiment unattended, save the printed **repeat lock** independently after reviewing the inputs and contract. Add `--lock "$LOCK"` to the original gate command and change `--out`. The lock checks the approved script, profiles, policy and plan **before** launching anything, and the frozen contract **before** the second boot. Every repeat captures new acknowledgements and produces a new receipt. A lock can repeat a HOLD. Never source the lock from the trial being evaluated.
+* For a new application, copy the generated publisher profile and the requirements, set your own client ID, seed, final revision and acceptance policy, and pass both files explicitly. Keep trusted image and broker hashes. Use a reviewed, standalone Python script (up to 1 MiB) that connects via Paho to the Unix socket in `sys.argv[1]` and exits successfully after a clean disconnect. It runs from its reviewed bytes in a temporary directory with the standard library and checked wheel. Host environment variables are not forwarded; standard output is suppressed. It is **not sandboxed**. Use only your trusted lab code and synthetic values. For exact protocol limits see [what was tested](#exactly-what-was-tested).
+* `--lab` defaults to `build`, with `source-guest/`, `destination-guest/`, `current/receipt.target.json` and `paho.whl`. Choose a short private path for the socket. For a different runtime, dependency set or manually managed application, use the original workflow below **instead**.
+
+## 3. Manual alternative: approve inputs before observing
 
 Keep the following shell open in the source root. The [sample publisher profile](../examples/publisher/receipt.publisher.json) contains only a seed, identity label, base revision and intended source version and hash. **It contains no change list.** Your [operator requirements](../examples/publisher/receipt.requirements.json) specify the exact destination, independently known final revision and required settings. For a different application edit copies of the generated publisher profile and requirements, not the checker. Keep the trusted binary and guest pins.
 
@@ -76,9 +123,9 @@ done
 
 Both checks must pass with the same **Input SHA256**. Check its inputs. Set `INPUT` to the approved value in this shell. Preflight checks host and image pins, not guest runtime behavior.
 
-## 3. Observe one publisher, in two terminals
+## 4. Manual alternative: observe in two terminals
 
-Before starting, prepare the Paho client in terminal B as described below. Then run in terminal A:
+Before starting, prepare the Paho client in terminal B using section 2 or an existing install. Then run in terminal A:
 
 ```sh
 : "${INPUT:?Set INPUT to the approved preflight digest}"
@@ -87,17 +134,7 @@ python3 rollback.py observe --publisher "$APP" --requirements "$GOAL" \
   --target "$TARGET" --guest build/source-guest --pin "$INPUT" --out "$SRC"
 ```
 
-In terminal B, from the same checkout, use an existing Eclipse Paho 2.1.0 Python installation or prepare the exact pure Python wheel below **before** starting terminal A. The latter does not install packages or require pip. Use only the published [Eclipse Paho wheel](https://pypi.org/project/paho-mqtt/2.1.0/).
-
-```sh
-mkdir -p build
-curl --fail --location --proto '=https' \
-  'https://files.pythonhosted.org/packages/c4/cb/00451c3cf31790287768bb12c6bec834f5d292eaf3022afc88e14b8afc94/paho_mqtt-2.1.0-py3-none-any.whl' \
-  --output build/paho.whl
-python3 -c 'from hashlib import sha256; from pathlib import Path; raise SystemExit(sha256(Path("build/paho.whl").read_bytes()).hexdigest() != "6db9ba9b34ed5bc6b6e3812718c7e06e2fd7444540df2455d2c51bd58808feee")'
-```
-
-Stop if the checksum command fails. When terminal A prints **READY**, the local socket is available for 120 seconds. With the checked wheel, run this in terminal B:
+In terminal B, use the checked wheel from section 2 or your existing Eclipse Paho 2.1.0 installation. When terminal A prints **READY**, the local socket is available for 120 seconds. With the checked wheel, run this in terminal B:
 
 ```sh
 PYTHONPATH="$PWD/build/paho.whl" python3 -BS examples/publisher/receipt-app.py build/receipt-export/publisher.sock
@@ -107,7 +144,7 @@ With Paho already installed, use `python3 examples/publisher/receipt-app.py buil
 
 Terminal A must finish successfully too. A caller receiving an acknowledgement alone does not prove persistence. The host restarts the source broker and checks subscribers before issuing an export. Keep the **Source receipt SHA256** as `SOURCE_RECEIPT` and the **Contract SHA256** as `CONTRACT`, independently of the files. Review the frozen contract before using it. A failed attempt needs a new output directory.
 
-## 4. Rehearse, then check the exact destination receipt
+## 5. Manual alternative: rehearse and check the destination
 
 In terminal A, after setting the two variables above:
 

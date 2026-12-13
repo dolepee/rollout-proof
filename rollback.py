@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from recovery.contract import PLANS, need, parse, policy, read
-from recovery import imported, publisher
+from recovery import gate, imported, publisher
 from recovery.engine import capture, verify
 
 ROOT = Path(__file__).resolve().parent
@@ -49,6 +49,22 @@ def arguments():
         if name in ("publish", "observe"):
             app.add_argument("--pin", required=True, help="independently approved input digest")
             app.add_argument("--out", type=Path, required=True, help="a new capture directory")
+    for mode, help_text in (("gate", "run one trusted publisher and test an exact recovery plan on two guests"),
+                            ("check-gate", "recompute the exact gate decision from both receipts offline")):
+        cmd = sub.add_parser(mode, help=help_text, allow_abbrev=False)
+        cmd.add_argument("--plan", choices=gate.PLANS, required=True)
+        if mode == "gate":
+            cmd.set_defaults(json=False)
+            cmd.add_argument("--lab", type=Path, default=Path("build"), help="prepared lab root (default: build)")
+            cmd.add_argument("--publisher", type=Path, required=True, help="approved source profile and seed")
+            cmd.add_argument("--requirements", type=Path, required=True, help="independent operator policy")
+            cmd.add_argument("--app", type=Path, required=True, help="trusted standalone Python publisher to execute")
+            cmd.add_argument("--out", type=Path, required=True, help="a new private gate directory")
+            cmd.add_argument("--lock", help="independently approved repeat lock, otherwise prompt twice")
+        else:
+            cmd.add_argument("--record", type=Path, required=True)
+            cmd.add_argument("--receipt", required=True, help="independently saved gate receipt SHA256")
+            cmd.add_argument("--json", action="store_true")
     source = sub.add_parser("verify-source", help="recompute a publisher export offline")
     source.set_defaults(json=False)
     source.add_argument("--record", type=Path, required=True)
@@ -94,7 +110,7 @@ def report(args, contract, rows, selected):
     if args.json:
         print(json.dumps(result, sort_keys=True))
         return status
-    print("FRESH QNX REHEARSAL + READBACK" if args.mode == "rehearse" else
+    print("FRESH QNX REHEARSAL + READBACK" if args.mode in ("rehearse", "gate") else
           "RECORDED QNX REHEARSAL | recomputed offline")
     print("%s / %s | revision %d | destination %s only" %
           (contract["gateway"], contract["release"], contract["tip"], contract["destination"]))
@@ -107,7 +123,7 @@ def report(args, contract, rows, selected):
         details = "; ".join(k + ": " + v for k, v in row["errors"].items())
         print("  %-18s %d/%d  %s" % (name, row["met"], row["total"], details or "requirements met"))
     print("Absence: acknowledged subscription plus a retained control within a 2s guest exchange.")
-    print("Receipt SHA256:", args.receipt)
+    print("Gate receipt SHA256:" if args.mode in ("gate", "check-gate") else "Receipt SHA256:", args.receipt)
     if selected:
         print("QUALIFIED IN REHEARSAL:", selected, "(exit 0)")
     else:
@@ -125,6 +141,14 @@ def report(args, contract, rows, selected):
 def main():
     args = arguments()
     try:
+        if args.mode in ("gate", "check-gate"):
+            if args.mode == "gate":
+                args.record = args.out
+                args.receipt, lock = gate.run(args)
+            desired, rows, selected, args.pin = gate.verify(args.record, args.receipt, args.plan)
+            if args.mode == "gate" and not args.lock:
+                print("Repeat lock for this exact input, plan and contract, not a verdict:", lock)
+            return report(args, desired, rows, selected)
         if args.mode == "preflight":
             publisher.preflight(args)
             return 0

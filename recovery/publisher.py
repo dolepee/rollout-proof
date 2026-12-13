@@ -114,7 +114,7 @@ def wire_record(app, event, exchange):
     return encoded(row) + b"\n"
 
 
-def workflow(q, data, origin):
+def workflow(q, data, origin, launch=None):
     app, desired, profile = validate(data)
     req = parse(data["request.json"])
     q.channel(req, "nonce inputs")
@@ -140,7 +140,8 @@ def workflow(q, data, origin):
     anchor = describe(req, q.checkpoint("state.db"))
     with q.broker(NEW):
         if "client_id" in app:
-            actual, packets, last = client.capture(q, app, desired, origin, anchor, data.get("journal.jsonl"))
+            actual, packets, last = client.capture(
+                q, app, desired, origin, anchor, data.get("journal.jsonl"), launch)
         else:
             packets, last = application_writes(q, origin, app, anchor)
             ledger = read(origin/"journal.jsonl", 65536) if q.live else data["journal.jsonl"]
@@ -179,6 +180,7 @@ def verify(directory, expected, quiet=False):
         need(read(directory/name, 65536) == blob, "export differs from recorded source: " + name)
     if not quiet:
         show(data, generated)
+    return data, generated
 
 
 def show(data, emitted):
@@ -192,7 +194,7 @@ def show(data, emitted):
     print("Contract SHA256:", digest(emitted["contract.json"]))
 
 
-def capture(args):
+def capture(args, launch=None):
     data = preflight(args)
     need(pin(args.pin) and identity(data) == args.pin, "publisher inputs changed since preflight")
     args.out.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -203,7 +205,7 @@ def capture(args):
         save(origin/name, raw)
     with boot_guest(args.guest) as q:
         try:
-            emitted = workflow(q, data, origin)
+            emitted = workflow(q, data, origin, launch)
         finally:
             save(origin/"serial.jsonl", b"".join(encoded(r) + b"\n" for r in q.records))
     imported.check_guest(args.guest, parse(data["target.json"]))
@@ -212,4 +214,6 @@ def capture(args):
     # No usable contract is written before *all* acknowledgements and readbacks succeed.
     for name in EXPORTS:
         save(args.out/name, emitted[name])
-    verify(args.out, identity(saved))
+    receipt = identity(saved)
+    verify(args.out, receipt, quiet=launch is not None)
+    return receipt, emitted
