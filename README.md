@@ -27,6 +27,8 @@ Expect **HOLD, exit 2**. This operator says the printer route is a replaceable s
 
 **What if A was already waiting in the backup?** The same last-route recovery still scores 4/4, but the worker gets A before C. All three plans fail this client contract. [Compare the empty and pending queues](docs/returning-client.md#if-the-backup-already-has-a-setting-waiting) against the same publisher journal. Each recording checks a disposable copy before testing untouched restores. A passing empty rehearsal does not qualify an unknown queue.
 
+**Did the application save the right state?** A station can receive C correctly and still use the wrong language from its local file. [Compare the same QNX recording against two application caches](docs/application-readback.md) or bring your own read-only file check. Application replay runs separately on the host. It cannot override a broker failure.
+
 ## Check retained settings for new subscribers
 
 A standard Eclipse Paho client sent four retained writes to Mosquitto **2.1.4** on QNX 8. Among them was a deletion. When a second QNX guest running **2.0.23** restored the baseline and replayed only positive writes, the retired banner came back. Replaying the complete acknowledged journal met all four requirements after restart.
