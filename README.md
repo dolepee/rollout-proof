@@ -13,7 +13,17 @@ python3 rollback.py example receipt --plan backup-positive   # HOLD, exit 2
 python3 rollback.py example receipt                          # backup-journal, exit 0
 ```
 
-[Build the two upstream releases and observe a real Paho client](docs/observed-publisher.md). The operator supplies a logical seed and separate acceptance requirements, **not a script of expected writes**. A local adapter checks actual broker replies on guest loopback before acknowledging the publisher. This is a constrained, single writer test using synthetic settings and a fresh clean connection per write. It does not establish a format incompatibility between these releases.
+**Test your own requested plan.** [Prepare a private QNX lab](docs/observed-publisher.md#1-build-a-disposable-target), then [run the release gate](docs/observed-publisher.md#2-test-one-requested-plan) in one terminal. Once the lab and Paho wheel are ready:
+
+```sh
+python3 rollback.py gate --publisher build/current/receipt.publisher.json \
+  --requirements examples/publisher/receipt.requirements.json \
+  --app examples/publisher/receipt-app.py --plan backup-positive --out build/positive
+```
+
+Review the local Python application before running it. Approve the inputs, then review the observed writes before the second boot. The requested plan stays on **HOLD** even when a different plan passes. A teammate can recheck both recordings offline with `check-gate` and one independently saved receipt.
+
+The operator supplies a logical seed and separate acceptance requirements, **not a script of expected writes**. A local adapter checks actual broker replies on guest loopback before acknowledging the publisher. This is a constrained, single writer test using synthetic settings and a fresh clean connection per write. It does not establish a format incompatibility between these releases.
 
 ## Prefer a scripted workload?
 
@@ -99,7 +109,7 @@ This command verifies the suite, both MQTT gate receipts, and the broker recover
 - **Watchdog.** The v1 watchdog restarted a v2 worker before it completed a unit. Watchdog-first upgrade and worker-first rollback both passed.
 - **Planner coverage.** Per direction, 84 of the 6,720 policy-eligible orders ran on QNX, including 68 swap audits. The remaining 6,636 orders were unexecuted. The upgrade order passed its own trial. Rollback was inconclusive because eligible orders were left untested. A false independence declaration produced two counterexamples and the checker withheld a recommendation.
 
-## Build and run in QEMU
+## Build and run the earlier native suite in QEMU
 
 Use a licensed QNX SDP 8.0 installation with the QNX SQLite Database package on an x86-64 Linux build host. The QEMU runner needs `qemu-system-x86_64`, Perl, and Python 3.
 

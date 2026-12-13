@@ -36,33 +36,39 @@ def receive(sock):
 
 
 @contextlib.contextmanager
-def client_session(path):
+def client_session(path, launch=None):
     need(hasattr(socket, "AF_UNIX"), "use a Unix host with local socket support")
     need(len(os.fsencode(path)) < 100, "use a shorter relative output directory for the local socket")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
         server.bind(os.fspath(path))
         try:
-            server.settimeout(120)
             server.listen(1)
-            print("READY for one local publisher:", path, flush=True)
-            try:
-                conn, _ = server.accept()
-            except TimeoutError:
-                raise ValueError("no publisher connected within 120 seconds") from None
-            with conn:
-                conn.settimeout(20)
-                yield conn
+            if launch is None:
+                print("READY for one local publisher:", path, flush=True)
+            with (launch(path) if launch else contextlib.nullcontext()) as app:
+                server.settimeout(0.5 if app else 120)
+                for _ in range(40 if app else 1):
+                    try:
+                        conn, _ = server.accept()
+                        break
+                    except TimeoutError:
+                        need(not app or app.poll() is None, "publisher exited before connecting")
+                else:
+                    raise ValueError("no publisher connected within %d seconds" % (20 if app else 120))
+                with conn:
+                    conn.settimeout(20)
+                    yield conn
         finally:
             path.unlink(missing_ok=True)
 
 
-def capture(q, app, desired, origin, anchor, archived):
+def capture(q, app, desired, origin, anchor, archived, launch=None):
     """Verify the serial exchange against the client's frames, live or offline."""
     path = origin / "journal.jsonl"
     rows = [] if q.live else archived.splitlines(keepends=True)
     pos, tail = 0, anchor
     packets, events = [], []
-    context = client_session(origin.parent / "publisher.sock") if q.live else contextlib.nullcontext()
+    context = client_session(origin.parent / "publisher.sock", launch) if q.live else contextlib.nullcontext()
     with context as conn, (path.open("xb") if q.live else contextlib.nullcontext()) as ledger:
         def inbound():
             if q.live:

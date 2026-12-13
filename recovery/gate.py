@@ -1,0 +1,143 @@
+"""One explicit plan. Two isolated QNX boots. No deployment or approval by inference."""
+from contextlib import contextmanager
+from pathlib import Path
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from types import SimpleNamespace
+
+from . import imported, publisher
+from .contract import digest, encoded, exact, need, parse, pin, read
+from .engine import identity, save
+from .guest import check_host
+
+PLANS = ("backup", "empty-changes", "backup-positive", "backup-journal")
+PAHO = "6db9ba9b34ed5bc6b6e3812718c7e06e2fd7444540df2455d2c51bd58808feee"
+SCHEMA = "qnx-gate/1"
+
+
+def launch_id(inputs, app, plan):
+    return digest(encoded(dict(schema=SCHEMA, inputs=inputs, app=app, paho=PAHO, plan=plan)))
+
+
+def approved(lock, index, value, prompt):
+    """Never treat a freshly computed digest as authority to run the next stage."""
+    if lock is not None:
+        parts = lock.split(":")
+        need(len(parts) == 2 and all(pin(v) for v in parts), "need a saved launch:contract lock")
+        need(parts[index] == value, "approved " + ("launch" if not index else "contract") + " differs")
+        return
+    need(sys.stdin.isatty(), "review in a terminal first or supply a separately approved --lock")
+    try:
+        need(input("Type " + prompt + " to continue: ") == prompt, "operator declined " + prompt)
+    except (EOFError, KeyboardInterrupt):
+        raise ValueError("operator did not approve " + prompt) from None
+
+
+@contextmanager
+def start(app, wheel, path):
+    # Execute exactly the reviewed script bytes, not a command from a config file.
+    # Use an empty working directory and a pinned, private copy of the Paho wheel.
+    # The application is trusted host code, not sandboxed by this launcher.
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp, tempfile.TemporaryFile() as script:
+        lib = Path(tmp).resolve() / "paho.whl"
+        need(os.pathsep not in str(lib), "use a lab path without the Python path separator")
+        save(lib, wheel)
+        script.write(app)
+        script.seek(0)
+        with subprocess.Popen([sys.executable, "-BS", "-", str(path.resolve())], cwd=tmp,
+                              env={"PYTHONPATH": str(lib), "PYTHONIOENCODING": "utf-8"},
+                              stdin=script, stdout=subprocess.DEVNULL) as child:
+            try:
+                yield child
+                try:
+                    need(child.wait(timeout=5) == 0, "publisher exited unsuccessfully after disconnect")
+                except subprocess.TimeoutExpired:
+                    raise ValueError("publisher did not exit after disconnect") from None
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+
+
+def run(args):
+    need(args.plan in PLANS, "choose an explicit recovery plan")
+    lab = args.lab
+    source = SimpleNamespace(mode="observe", publisher=args.publisher, requirements=args.requirements,
+                             target=lab/"current/receipt.target.json", guest=lab/"source-guest",
+                             out=args.out/"export")
+    destination = lab/"destination-guest"
+    need(not args.out.exists() and not args.out.is_symlink(), "choose a new private output directory")
+    socket_path = (source.out/"publisher.sock").resolve()
+    need(len(os.fsencode(socket_path)) < 100 and os.pathsep not in str(socket_path),
+         "choose a shorter output path without the Python path separator")
+    app = read(args.app, 1024*1024)
+    wheel = read(lab/"paho.whl", 256*1024)
+    need(digest(wheel) == PAHO, "wrong Paho 2.1.0 wheel")
+    data = publisher.preflight(source)
+    profile, policy, target = publisher.validate(data)
+    check_host(destination)
+    need(not source.guest.samefile(destination), "use two disposable guest directories")
+    imported.check_guest(destination, target)
+    source.pin = identity(data)
+    launch = launch_id(source.pin, digest(app), args.plan)
+    print("QNX LAB ONLY | %s / %s | requested: %s" % (policy["gateway"], policy["release"], args.plan))
+    print("Mosquitto %s to %s | client %s | revisions %d through %d" %
+          (profile["source"]["version"], target["version"], profile["client_id"],
+           policy["base"] + 1, policy["tip"]))
+    print("Topic: starting value => required after restart")
+    for topic, wanted in policy["required"].items():
+        before = json.dumps(profile["seed"][topic]) if topic in profile["seed"] else "absent"
+        print(" ", topic + ":", before, "=>", "absent" if wanted is None else json.dumps(wanted))
+    print("Trusted local Python publisher:", ascii(str(args.app)))
+    print("Check policy and SHA256s against your own records:")
+    for label, value in (("Application", digest(app)), ("Source", profile["source"]["broker_sha256"]),
+                         ("Destination", target["broker_sha256"]), ("Guest", target["ifs_sha256"]),
+                         ("Disk", target["disk_sha256"])):
+        print("  %-12s %s" % (label, value))
+    approved(args.lock, 0, launch, "START")
+    args.out.mkdir(mode=0o700, parents=True, exist_ok=False)
+    print("1/2 Observing publisher and checking source after restart...", flush=True)
+    source_receipt, files = publisher.capture(source, launch=lambda path: start(app, wheel, path))
+    contract = digest(files["contract.json"])
+    desired = imported.contract(files["contract.json"], contract)
+    _, events = imported.imported(desired, files["baseline.json"], files["journal.jsonl"])
+    print("Source restart verified. Acknowledged changes in arrival order:")
+    for i, (topic, value) in enumerate(events, policy["base"] + 1):
+        print(" ", i, topic, "DELETE" if value is None else "PUT " + json.dumps(value))
+    print("Review the frozen contract:", source.out/"contract.json", "| SHA256:", contract)
+    approved(args.lock, 1, contract, "REHEARSE")
+    publisher.verify(source.out, source_receipt, quiet=True)
+    print("2/2 Rehearsing on destination, then checking fresh subscribers...", flush=True)
+    _, _, trial = imported.capture(args.out/"trial", desired, contract, files["baseline.json"],
+                                   files["journal.jsonl"], destination, args.plan)
+    record = encoded(dict(schema=SCHEMA, plan=args.plan, app=digest(app), launch=launch,
+                          source=source_receipt, contract=contract, trial=trial)) + b"\n"
+    save(args.out/"gate.json", record)
+    return digest(record), launch + ":" + contract
+
+
+def verify(directory, expected, plan):
+    need(plan in PLANS, "choose an explicit recovery plan")
+    need(directory.is_dir() and not directory.is_symlink() and
+         {p.name for p in directory.iterdir()} == {"gate.json", "export", "trial"},
+         "missing or unexpected files in the gate directory")
+    export = directory/"export"
+    need(export.is_dir() and not export.is_symlink() and
+         {p.name for p in export.iterdir()} == {"source", *publisher.EXPORTS},
+         "incomplete or unexpected source export")
+    raw = read(directory/"gate.json")
+    need(pin(expected) and digest(raw) == expected, "wrong gate receipt; use the separately saved SHA256")
+    record = parse(raw)
+    exact(record, "schema plan app launch source contract trial")
+    need(record["schema"] == SCHEMA and record["plan"] == plan, "different gate or requested plan")
+    data, files = publisher.verify(export, record["source"], quiet=True)
+    inputs = identity({k: data[k] for k in publisher.INPUTS})
+    need("client_id" in parse(data["writer.json"]) and pin(record["app"]) and
+         launch_id(inputs, record["app"], plan) == record["launch"], "wrong publisher or input binding")
+    contract = record["contract"]
+    desired = imported.contract(files["contract.json"], contract)
+    rows, selected = imported.verify(directory/"trial", desired, contract, record["trial"], plan)
+    return desired, rows, selected, contract
