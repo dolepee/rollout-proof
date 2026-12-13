@@ -8,17 +8,21 @@ import sys
 import tempfile
 from types import SimpleNamespace
 
-from . import imported, publisher
+from . import imported, publisher, returning
 from .contract import digest, encoded, exact, need, parse, pin, read
 from .engine import identity, save
 from .guest import check_host
 
-PLANS = ("backup", "empty-changes", "backup-positive", "backup-journal")
+PLANS = ("backup", "empty-changes", "backup-positive", "backup-journal") + returning.PLANS
 PAHO = "6db9ba9b34ed5bc6b6e3812718c7e06e2fd7444540df2455d2c51bd58808feee"
 SCHEMA = "qnx-gate/1"
+RETURN_SCHEMA = "qnx-gate/2"
 
 
-def launch_id(inputs, app, plan):
+def launch_id(inputs, app, plan, client=None):
+    if client is not None:
+        return digest(encoded(dict(schema=RETURN_SCHEMA, inputs=inputs, app=app, paho=PAHO,
+                                   plan=plan, returning=client)))
     return digest(encoded(dict(schema=SCHEMA, inputs=inputs, app=app, paho=PAHO, plan=plan)))
 
 
@@ -78,11 +82,16 @@ def run(args):
     need(digest(wheel) == PAHO, "wrong Paho 2.1.0 wheel")
     data = publisher.preflight(source)
     profile, policy, target = publisher.validate(data)
+    client = None
+    if args.returning is not None:
+        client = parse(read(args.returning))
+        need(type(client) is dict, "expected a returning client policy")
+    returning.validate(client, args.plan, policy, profile["client_id"], profile["seed"])
     check_host(destination)
     need(not source.guest.samefile(destination), "use two disposable guest directories")
     imported.check_guest(destination, target)
     source.pin = identity(data)
-    launch = launch_id(source.pin, digest(app), args.plan)
+    launch = launch_id(source.pin, digest(app), args.plan, client)
     print("QNX LAB ONLY | %s / %s | requested: %s" % (policy["gateway"], policy["release"], args.plan))
     print("Mosquitto %s to %s | client %s | revisions %d through %d" %
           (profile["source"]["version"], target["version"], profile["client_id"],
@@ -91,6 +100,15 @@ def run(args):
     for topic, wanted in policy["required"].items():
         before = json.dumps(profile["seed"][topic]) if topic in profile["seed"] else "absent"
         print(" ", topic + ":", before, "=>", "absent" if wanted is None else json.dumps(wanted))
+    if client is not None:
+        print("One returning client: %s | %s must deliver %s first and stay there." %
+              (client["client_id"], client["topic"], json.dumps(client["first"])))
+        if client.get("queue_at_backup") == "pending-seed":
+            print("Lab queue at backup: one pending copy of the starting setting",
+                  json.dumps(profile["seed"][client["topic"]]))
+        else:
+            print("Lab queue at backup: empty. This does not test existing queued settings.")
+        print("Only later writes on this topic may collapse. Never discard a backlog, event or command.")
     print("Trusted local Python publisher:", ascii(str(args.app)))
     print("Check policy and SHA256s against your own records:")
     for label, value in (("Application", digest(app)), ("Source", profile["source"]["broker_sha256"]),
@@ -104,17 +122,23 @@ def run(args):
     contract = digest(files["contract.json"])
     desired = imported.contract(files["contract.json"], contract)
     _, events = imported.imported(desired, files["baseline.json"], files["journal.jsonl"])
+    if client is not None:
+        returning.strategies(client, events)  # Do not boot a destination for an unsupported sequence.
     print("Source restart verified. Acknowledged changes in arrival order:")
     for i, (topic, value) in enumerate(events, policy["base"] + 1):
         print(" ", i, topic, "DELETE" if value is None else "PUT " + json.dumps(value))
     print("Review the frozen contract:", source.out/"contract.json", "| SHA256:", contract)
     approved(args.lock, 1, contract, "REHEARSE")
     publisher.verify(source.out, source_receipt, quiet=True)
-    print("2/2 Rehearsing on destination, then checking fresh subscribers...", flush=True)
+    print("2/2 Rehearsing recovery; checking fresh subscribers" +
+          (" and the returning client..." if client else "..."), flush=True)
     _, _, trial = imported.capture(args.out/"trial", desired, contract, files["baseline.json"],
-                                   files["journal.jsonl"], destination, args.plan)
-    record = encoded(dict(schema=SCHEMA, plan=args.plan, app=digest(app), launch=launch,
-                          source=source_receipt, contract=contract, trial=trial)) + b"\n"
+                                   files["journal.jsonl"], destination, args.plan, client)
+    envelope = dict(schema=SCHEMA, plan=args.plan, app=digest(app), launch=launch,
+                    source=source_receipt, contract=contract, trial=trial)
+    if client is not None:
+        envelope.update(schema=RETURN_SCHEMA, returning=client)
+    record = encoded(envelope) + b"\n"
     save(args.out/"gate.json", record)
     return digest(record), launch + ":" + contract
 
@@ -131,13 +155,18 @@ def verify(directory, expected, plan):
     raw = read(directory/"gate.json")
     need(pin(expected) and digest(raw) == expected, "wrong gate receipt; use the separately saved SHA256")
     record = parse(raw)
-    exact(record, "schema plan app launch source contract trial")
-    need(record["schema"] == SCHEMA and record["plan"] == plan, "different gate or requested plan")
+    session = plan in returning.PLANS
+    exact(record, "schema plan app launch source contract trial" + (" returning" if session else ""))
+    need(record["schema"] == (RETURN_SCHEMA if session else SCHEMA) and record["plan"] == plan,
+         "different gate or requested plan")
+    client = record.get("returning")
     data, files = publisher.verify(export, record["source"], quiet=True)
+    profile, policy, _ = publisher.validate(data)
+    returning.validate(client, plan, policy, profile.get("client_id"), profile["seed"])
     inputs = identity({k: data[k] for k in publisher.INPUTS})
-    need("client_id" in parse(data["writer.json"]) and pin(record["app"]) and
-         launch_id(inputs, record["app"], plan) == record["launch"], "wrong publisher or input binding")
+    need("client_id" in profile and pin(record["app"]) and
+         launch_id(inputs, record["app"], plan, client) == record["launch"], "wrong publisher or input binding")
     contract = record["contract"]
     desired = imported.contract(files["contract.json"], contract)
-    rows, selected = imported.verify(directory/"trial", desired, contract, record["trial"], plan)
+    rows, selected = imported.verify(directory/"trial", desired, contract, record["trial"], plan, client)
     return desired, rows, selected, contract

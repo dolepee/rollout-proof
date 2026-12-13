@@ -1,8 +1,33 @@
 # Rollout Proof for QNX
 
-A gateway can reconnect successfully and serve a setting that was deliberately deleted. Rollout Proof rehearses the recovery on an isolated QNX 8 guest before anyone reconnects clients. It answers a release engineer's question: **if this update must be withdrawn, which available plan meets our state requirements after the older service restarts?**
+**The broker has the right setting. What does the offline worker receive first?**
 
-## Check a real publisher before reconnecting clients
+A printer route moved from A to B, then C. After a rollback, a new subscriber sees C. But a worker that reconnects to its old subscription can receive B first. If it acts on the first message, checking the broker's final state is not enough.
+
+Rollout Proof runs the proposed recovery before reconnecting real clients. It tests native Mosquitto builds inside isolated QNX 8 guests, checks the required state after restart, and optionally reconnects one durable settings subscriber. It never deploys.
+
+## Check the returning worker
+
+Recompute this [recorded rehearsal](evidence/return/receipt/gate.json) from both guest transcripts. Use Python 3.10+ from the repository root. No network, SDK or VM is needed.
+
+```sh
+python3 rollback.py check-gate --record evidence/return/receipt --plan session-journal \
+  --receipt 08b21b424c6c631414911365dcd717827feff660bc65c57566ee7137fb01d4ec
+```
+
+Expect **HOLD, exit 2**. This operator says the printer route is a replaceable setting. The same worker must resume and receive only C. The requested plan is blocked even though a different one qualifies.
+
+| Recovery tested after broker restart | Fresh state | Same client, no new subscription | Result |
+| --- | --- | --- | --- |
+| Restore session and replay every change | 4/4 | B, then C | Hold: B is obsolete |
+| Restore session and replay only the final route, keeping other changes | 4/4 | C | Qualified in this lab |
+| Restore only logical settings with that same final route | 4/4 | Session lost, no message | Hold: subscription lost |
+
+[Run a returning client check with your own publisher and requirements](docs/returning-client.md). The worker is a synthetic MQTT subscriber, not an actual printer. The comparison uses real broker replies. It is **not** safe to discard intermediate events, commands or transitions. Use the original retained state gate below if clients always subscribe afresh.
+
+**What if A was already waiting in the backup?** The same last-route recovery still scores 4/4, but the worker gets A before C. All three plans fail this client contract. [Compare the empty and pending queues](docs/returning-client.md#if-the-backup-already-has-a-setting-waiting) against the same publisher journal. Each recording checks a disposable copy before testing untouched restores. A passing empty rehearsal does not qualify an unknown queue.
+
+## Check retained settings for new subscribers
 
 A standard Eclipse Paho client sent four retained writes to Mosquitto **2.1.4** on QNX 8. Among them was a deletion. When a second QNX guest running **2.0.23** restored the baseline and replayed only positive writes, the retired banner came back. Replaying the complete acknowledged journal met all four requirements after restart.
 

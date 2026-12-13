@@ -8,6 +8,7 @@ import json
 import re
 import secrets
 
+from . import returning
 from .contract import OLD, choose, digest, encoded, exact, judge, need, parse, pin, read
 from .engine import identity, save
 from .guest import CHANNEL, Capture, boot_guest, unpack
@@ -137,20 +138,41 @@ def check_guest(guest, profile):
         need(h.hexdigest() == profile[key], "wrong approved guest: " + filename)
 
 
-def replay(q, p, request, baseline, events):
-    q.channel(request, "contract nonce")
+def replay(q, p, request, baseline, events, client=None, plan=None):
+    if client is None:
+        q.channel(request, "contract nonce")
+    else:
+        q.channel(request, "contract nonce returning plan")
+        need(request["channel"] == CHANNEL and request["returning"] == digest(encoded(client))
+             and request["plan"] == plan and plan in returning.PLANS, "wrong returning policy or plan in trial")
     q.target = p["target"]
     binding = digest(encoded(request))
     q.setup(binding)
     q.withdrawn = True
+    condition = client.get("queue_at_backup") if client is not None else None
     # Reconstruct a logical snapshot through MQTT. This is not a raw database restore.
     with q.broker(OLD):
         for topic, value in baseline.items():
             q.put(topic, value)
+        if client is not None:
+            returning.enroll(q, client, baseline)
+            if condition == "pending-seed":
+                # Re-announce exactly the prior value while the subscriber is offline.
+                # The retained state is unchanged; this is not part of the later journal.
+                q.put(client["topic"], baseline[client["topic"]])
     q.command("cp state.db v1.bak && cmp state.db v1.bak")
     backup = q.checkpoint("v1.bak")
     witness = "rpctl/" + binding[:12]
     checks = dict(p["required"])
+    queued = []
+    if condition is not None:
+        # Never consume a candidate's queue while inspecting its starting condition.
+        q.command("cp v1.bak state.db && cmp v1.bak state.db")
+        need(q.checkpoint("state.db") == backup, "wrong initial queue probe backup")
+        with q.broker(OLD) as probe_pid:
+            queued = returning.probe(q, client, baseline, checks)
+        q.command("mv state.db probed.db")
+        need(q.checkpoint("v1.bak") == backup, "initial queue probe changed the backup")
     desired = {"required": {name: digest(v.encode()) if v is not None else None
                             for name, v in checks.items()}}
     plans = {
@@ -159,6 +181,9 @@ def replay(q, p, request, baseline, events):
         "backup-positive": (True, [(t, v) for t, v in events if v is not None]),
         "backup-journal": (True, events),
     }
+    if client is not None:
+        plans = {name: (name != "logical-latest", writes)
+                 for name, writes in returning.strategies(client, events).items()}
     rows = {}
     for i, (name, (restore, replayed)) in enumerate(plans.items(), 1):
         need(q.command("echo REHEARSE=" + name) == "REHEARSE=" + name, "plan mismatch")
@@ -171,14 +196,32 @@ def replay(q, p, request, baseline, events):
         # It must itself survive persistence; it is not counted in the score.
         control = "check" + str(i) + binding[-6:]
         with q.broker(OLD):
+            if client is not None and not restore:
+                # Same logical baseline, no subscription: negative control.
+                for topic, value in baseline.items():
+                    q.put(topic, value)
             for topic, value in replayed:
                 q.put(topic, value)
             q.put(witness, control)
         checkpoint = q.checkpoint("state.db")
         with q.broker(OLD) as pid:
             observed = q.observations({"witness": witness, "required": {**checks, witness: control}})
-        need(observed.pop(witness) == control, "restart control is missing or stale")
-        rows[name] = dict(judge(desired, observed), restarted_pid=pid, checkpoint=checkpoint)
+            need(observed.pop(witness) == control, "restart control is missing or stale")
+            row = dict(judge(desired, observed), restarted_pid=pid, checkpoint=checkpoint)
+            if client is not None:
+                resumed, delivered = returning.observe(q, client, replayed, queued if restore else ())
+                if condition is not None:
+                    row["backup_probe"] = dict(condition=condition, queued=queued, pid=probe_pid,
+                                               backup_sha256=backup, retained_verified=True)
+                need(restore or not resumed, "unexpected retained session in logical-only control")
+                row["baseline_sha256"] = backup if restore else None
+                row["returning"] = dict(client_id=client["client_id"], topic=client["topic"],
+                                        expected_first=client["first"], session_present=resumed,
+                                        delivered=delivered)
+                issue = returning.assess(client, resumed, delivered)
+                if issue:
+                    row["errors"]["@returning"] = issue
+            rows[name] = row
         q.command("mv state.db " + name + ".db")
     need(q.checkpoint("v1.bak") == backup, "baseline changed")
     need(q.command("echo CLOSED=" + binding) == "CLOSED=" + binding, "missing end of trial")
@@ -186,7 +229,7 @@ def replay(q, p, request, baseline, events):
     return rows
 
 
-def verify(directory, p, contract_hash, expected, plan):
+def verify(directory, p, contract_hash, expected, plan, client=None):
     need(directory.is_dir() and not directory.is_symlink() and
          set(x.name for x in directory.iterdir()) == set(FILES), "incomplete imported receipt")
     files = {n: read(directory/n, 1000000 if n == "serial.jsonl" else 65536) for n in FILES}
@@ -195,26 +238,28 @@ def verify(directory, p, contract_hash, expected, plan):
     need(request["contract"] == contract_hash and pin(request["nonce"]), "wrong contract or session")
     baseline, events = imported(p, files["baseline.json"], files["journal.jsonl"])
     q = Capture([parse(line) for line in files["serial.jsonl"].splitlines()])
-    rows = replay(q, p, request, baseline, events)
+    rows = replay(q, p, request, baseline, events, client, plan)
     return rows, choose(rows, plan)
 
 
-def capture(directory, p, contract_hash, before, journal, guest, plan):
+def capture(directory, p, contract_hash, before, journal, guest, plan, client=None):
     need(plan != "inventory", "inventory is not a plan for an imported stream")
     baseline, events = imported(p, before, journal)
     check_guest(guest, p["target"])
     directory.mkdir(mode=0o700, parents=True, exist_ok=False)
     request = {"channel": CHANNEL, "contract": contract_hash, "nonce": secrets.token_hex(32)}
+    if client is not None:
+        request.update(plan=plan, returning=digest(encoded(client)))
     save(directory / "request.json", encoded(request) + b"\n")
     save(directory / "baseline.json", before)
     save(directory / "journal.jsonl", journal)
     with boot_guest(guest) as q:
         try:
-            rows = replay(q, p, request, baseline, events)
+            rows = replay(q, p, request, baseline, events, client, plan)
         finally:
             save(directory / "serial.jsonl", b"".join(encoded(r) + b"\n" for r in q.records))
     check_guest(guest, p["target"])
     receipt = identity({n: read(directory/n, 1000000) for n in FILES})
-    checked, selected = verify(directory, p, contract_hash, receipt, plan)
+    checked, selected = verify(directory, p, contract_hash, receipt, plan, client)
     need(rows == checked, "QNX observations and archived input disagree")
     return checked, selected, receipt

@@ -1,0 +1,12 @@
+{
+  "schema": "qnx-return/2",
+  "gateway": "terminal-receipts",
+  "release": "guest-r12",
+  "base": 704,
+  "tip": 708,
+  "client_id": "ReceiptWorker",
+  "semantics": "replaceable-setting",
+  "topic": "station/label/device",
+  "first": "head-C",
+  "queue_at_backup": "pending-seed"
+}

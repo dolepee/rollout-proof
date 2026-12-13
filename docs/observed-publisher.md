@@ -4,6 +4,8 @@ A ticket printer was moved from head A to B, then to C. During the same change w
 
 Use only a private development machine, synthetic data and a disposable image. This is a single writer rehearsal, not a production collector.
 
+This guide checks new subscriptions. If your worker relies on a durable subscription and acts on the first delivery, add the [returning client policy](returning-client.md) after preparing the same lab.
+
 ## Verify the recorded decision first
 
 Use Python 3.10 or later from the checkout. Run each command separately; the first command is supposed to return a nonzero status. No packages, network, SDK or guest are needed.

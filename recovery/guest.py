@@ -184,7 +184,7 @@ class Capture:
         request = base64.b64encode(connect + packet(op, body)).decode()
         return self.wire(request)
 
-    def wire(self, request):
+    def loopback(self, request):
         if self.socket:
             self.upload("outbound", request)
             output = self.command("LC_ALL=C timeout 6 awk -f io.awk <outbound >reply; "
@@ -197,9 +197,12 @@ class Capture:
                                   ' telnet://127.0.0.1:23233 >reply; rc=$?; echo REPLY_RC=$rc; base64 -w 0 reply')
             match = re.fullmatch(r"REPLY_RC=28\n([A-Za-z0-9+/=]+)", output)
         need(match, "incomplete MQTT loopback exchange")
-        data = base64.b64decode(match[1], validate=True)
+        return base64.b64decode(match[1], validate=True)
+
+    def wire(self, request):
+        data = self.loopback(request)
         need(data[:4] == b"\x20\x02\0\0", "missing MQTT CONNACK")
-        return data[4:], {"request": request, "response": match[1]}
+        return data[4:], {"request": request, "response": base64.b64encode(data).decode()}
 
     def next_packet_id(self):
         # A TELNET transport collapses CR NUL in a reply. Never choose

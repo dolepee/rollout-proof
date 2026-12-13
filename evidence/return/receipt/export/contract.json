@@ -1,0 +1,23 @@
+{
+  "base": 704,
+  "baseline_sha256": "95d2ae1fb798a608517226ec35eeef11702519159306df62bacc256079e1a5f7",
+  "destination": "2.0.23",
+  "gateway": "terminal-receipts",
+  "journal_sha256": "06e2b04b2253c2d2581bf250940787e90c75901101c7b51da641294c564137a2",
+  "release": "guest-r12",
+  "required": {
+    "desk/lang": "en",
+    "station/banner": null,
+    "station/label/device": "head-C",
+    "station/receipt/translation": "{\"locale\":\"fr_CA\",\"line\":\"Merci de votre visite. Conservez le re\u00e7u et v\u00e9rifiez le num\u00e9ro du comptoir indiqu\u00e9 sur votre billet avant le d\u00e9part.\"}"
+  },
+  "schema": "qnx-import/1",
+  "target": {
+    "broker_sha256": "7ebb7133a51aba3fec66898df75c349c5b9900bb57ec7b85d5ca485f15b1485e",
+    "disk_sha256": "48565a1aec4f5b0e7708810ab278b894060b1b4fbf31055c8cbdac0b645c0812",
+    "ifs_sha256": "8b88cd8950a638b3831b96ff9e0ffd27228dc8351d069c1b4cc1a7e8665d9c9b",
+    "ready": "ROLLOUT_LAB_READY=1",
+    "version": "2.0.23"
+  },
+  "tip": 708
+}

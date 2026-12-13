@@ -58,6 +58,7 @@ def arguments():
             cmd.add_argument("--lab", type=Path, default=Path("build"), help="prepared lab root (default: build)")
             cmd.add_argument("--publisher", type=Path, required=True, help="approved source profile and seed")
             cmd.add_argument("--requirements", type=Path, required=True, help="independent operator policy")
+            cmd.add_argument("--returning", type=Path, help="independent durable settings subscriber policy")
             cmd.add_argument("--app", type=Path, required=True, help="trusted standalone Python publisher to execute")
             cmd.add_argument("--out", type=Path, required=True, help="a new private gate directory")
             cmd.add_argument("--lock", help="independently approved repeat lock, otherwise prompt twice")
@@ -114,15 +115,34 @@ def report(args, contract, rows, selected):
           "RECORDED QNX REHEARSAL | recomputed offline")
     print("%s / %s | revision %d | destination %s only" %
           (contract["gateway"], contract["release"], contract["tip"], contract["destination"]))
-    if external:
+    if "returning" in rows.get(args.plan, {}):
+        client = rows[args.plan]["returning"]
+        print("Retained state plus one offline client: %s | %s must deliver %s first and stay there." %
+              (client["client_id"], client["topic"], json.dumps(client["expected_first"])))
+        probe = rows[args.plan].get("backup_probe")
+        if probe:
+            print("Disposable backup probe: retained baseline matched; queued before replay:",
+                  json.dumps(probe["queued"]))
+        else:
+            print("Empty lab queue at enrollment. Existing backlog not tested.")
+        print("Isolated subscriber only. No deployment.")
+    elif external:
         print("Imported logical snapshot and %d acknowledged changes. No deployment or client reconnection." %
               (contract["tip"] - contract["base"]))
     if not external or contract["destination"] == "1.5.5":
         print("Historical test broker only. Never deploy this version.")
     for name, row in rows.items():
-        details = "; ".join(k + ": " + v for k, v in row["errors"].items())
-        print("  %-18s %d/%d  %s" % (name, row["met"], row["total"], details or "requirements met"))
-    print("Absence: acknowledged subscription plus a retained control within a 2s guest exchange.")
+        details = "; ".join(v if k == "@returning" else k + ": " + v
+                            for k, v in row["errors"].items())
+        if "returning" in row:
+            client = row["returning"]
+            deliveries = " then ".join(json.dumps(v) for v in client["delivered"]) or "no message"
+            print("  %-18s retained %d/%d | %s | %s | %s" %
+                  (name, row["met"], row["total"], "resumed" if client["session_present"] else "session lost",
+                   deliveries, details or "requirements met"))
+        else:
+            print("  %-18s %d/%d  %s" % (name, row["met"], row["total"], details or "requirements met"))
+    print("Retained absence: acknowledged subscription plus a retained control within a 2s guest exchange.")
     print("Gate receipt SHA256:" if args.mode in ("gate", "check-gate") else "Receipt SHA256:", args.receipt)
     if selected:
         print("QUALIFIED IN REHEARSAL:", selected, "(exit 0)")
@@ -131,10 +151,13 @@ def report(args, contract, rows, selected):
             print("HOLD: no eligible plan met this contract (exit 2)")
         else:
             print("HOLD:", args.plan, "does not meet the contract (exit 2)")
-        alternative = next((n for n in ("inventory", "backup", "empty-changes", "backup-journal")
+        alternative = next((n for n in ("inventory", "backup", "empty-changes", "backup-journal",
+                                       "session-journal", "session-latest")
                             if n in rows and not rows[n]["errors"]), None)
         if alternative:
             print("Separately qualified:", alternative, "| requested plan remains blocked.")
+        elif "backup_probe" in rows.get(args.plan, {}):
+            print("None of the tested plans met this client contract. Retained scores alone do not qualify a plan.")
     return status
 
 
