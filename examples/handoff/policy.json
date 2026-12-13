@@ -1,0 +1,31 @@
+{
+  "rule": "at-most-one",
+  "gateway": "counter",
+  "release": "store17",
+  "base": 632,
+  "tip": 634,
+  "workers": {
+    "A": {
+      "client_id": "CounterA",
+      "topic": "counter/a",
+      "semantics": "replaceable-setting",
+      "queue_at_backup": "pending-seed",
+      "first": "standard",
+      "active": "express,en\n",
+      "inactive": "standard,en\n",
+      "before": "active",
+      "target": "inactive"
+    },
+    "B": {
+      "client_id": "CounterB",
+      "topic": "counter/b",
+      "semantics": "replaceable-setting",
+      "queue_at_backup": "empty",
+      "first": "express",
+      "active": "express,en\n",
+      "inactive": "standard,en\n",
+      "before": "inactive",
+      "target": "active"
+    }
+  }
+}
