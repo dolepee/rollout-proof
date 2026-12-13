@@ -4,7 +4,7 @@
 
 A printer route moved from A to B, then C. After a rollback, a new subscriber sees C. But a worker that reconnects to its old subscription can receive B first. If it acts on the first message, checking the broker's final state is not enough.
 
-Rollout Proof runs the proposed recovery before reconnecting real clients. It tests native Mosquitto builds inside isolated QNX 8 guests, checks the required state after restart, and optionally reconnects one durable settings subscriber. It never deploys.
+Rollout Proof runs the proposed recovery before reconnecting real clients. It tests native Mosquitto builds inside isolated QNX 8 guests, checks the required state after restart, and can rehearse a returning subscriber or a handoff between two workers. It never deploys.
 
 ## Check the returning worker
 
@@ -28,6 +28,8 @@ Expect **HOLD, exit 2**. This operator says the printer route is a replaceable s
 **What if A was already waiting in the backup?** The same last-route recovery still scores 4/4, but the worker gets A before C. All three plans fail this client contract. [Compare the empty and pending queues](docs/returning-client.md#if-the-backup-already-has-a-setting-waiting) against the same publisher journal. Each recording checks a disposable copy before testing untouched restores. A passing empty rehearsal does not qualify an unknown queue.
 
 **Did the application save the right state?** A station can receive C correctly and still use the wrong language from its local file. [Compare the same QNX recording against two application caches](docs/application-readback.md) or bring your own read-only file check. Application replay runs separately on the host. It cannot override a broker failure.
+
+**Can the workers hand over one role?** Both counters finish with the right setting, but if B reconnects first, both briefly advertise Express. [Check both orders from the same QNX checkpoint](docs/handoff.md) against an operator rule allowing at most one active worker. The application files are observed on the host after each saved update, not continuously.
 
 ## Check retained settings for new subscribers
 

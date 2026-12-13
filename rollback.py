@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from recovery.contract import PLANS, need, parse, policy, read
-from recovery import effect, gate, imported, publisher
+from recovery import effect, gate, handoff, imported, publisher
 from recovery.engine import capture, verify
 
 ROOT = Path(__file__).resolve().parent
@@ -81,6 +81,23 @@ def arguments():
             cmd.add_argument("--trial", type=Path, required=True)
             cmd.add_argument("--run", required=True, help="independently saved application run SHA256")
             cmd.add_argument("--result", required=True, help="independently saved driver result SHA256")
+            cmd.add_argument("--json", action="store_true")
+    for mode, text in (("handoff-plan", "pin two workers and an exclusive saved-state rule"),
+                       ("check-handoff", "replay two serial worker orders from one checkpoint offline")):
+        cmd = sub.add_parser(mode, help=text, allow_abbrev=False)
+        cmd.add_argument("--record", type=Path, required=True)
+        cmd.add_argument("--receipt", required=True, help="saved returning-client gate receipt SHA256")
+        cmd.add_argument("--plan", choices=handoff.PLANS, required=True)
+        cmd.add_argument("--order", choices=(*handoff.ORDERS, "both"), required=True)
+        if mode == "handoff-plan":
+            cmd.set_defaults(json=False)
+            cmd.add_argument("--version", required=True)
+            for item in (*handoff.FILES, "policy", "out"):
+                cmd.add_argument("--" + item.replace("_", "-"), type=Path, required=True)
+        else:
+            cmd.add_argument("--trial", type=Path, required=True)
+            cmd.add_argument("--run", required=True)
+            cmd.add_argument("--result", required=True)
             cmd.add_argument("--json", action="store_true")
     source = sub.add_parser("verify-source", help="recompute a publisher export offline")
     source.set_defaults(json=False)
@@ -180,6 +197,10 @@ def report(args, contract, rows, selected):
 def main():
     args = arguments()
     try:
+        if args.mode == "handoff-plan":
+            return handoff.prepare(args)
+        if args.mode == "check-handoff":
+            return handoff.verify(args)
         if args.mode == "app-plan":
             return effect.prepare(args)
         if args.mode == "check-app":

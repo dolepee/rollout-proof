@@ -1,0 +1,1 @@
+{"schema":"qnx-import/1","gateway":"counter","release":"store17","base":632,"tip":634,"destination":"2.0.23","required":{"counter/a":"standard","counter/b":"express"}}

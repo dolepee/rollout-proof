@@ -1,0 +1,1 @@
+{"schema":"qnx-return/2","gateway":"counter","release":"store17","base":632,"tip":634,"client_id":"CounterA","semantics":"replaceable-setting","topic":"counter/a","first":"standard","queue_at_backup":"pending-seed"}
