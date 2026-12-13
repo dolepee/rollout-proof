@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from recovery.contract import PLANS, need, parse, policy, read
-from recovery import gate, imported, publisher
+from recovery import effect, gate, imported, publisher
 from recovery.engine import capture, verify
 
 ROOT = Path(__file__).resolve().parent
@@ -65,6 +65,22 @@ def arguments():
         else:
             cmd.add_argument("--record", type=Path, required=True)
             cmd.add_argument("--receipt", required=True, help="independently saved gate receipt SHA256")
+            cmd.add_argument("--json", action="store_true")
+    for mode, text in (("app-plan", "pin an external readback to a witnessed returning-client gate"),
+                       ("check-app", "verify the operator record and QNX deliveries, without running the app")):
+        cmd = sub.add_parser(mode, help=text, allow_abbrev=False)
+        cmd.add_argument("--record", type=Path, required=True)
+        cmd.add_argument("--receipt", required=True, help="saved gate receipt SHA256")
+        cmd.add_argument("--plan", choices=effect.PLANS, required=True)
+        if mode == "app-plan":
+            cmd.set_defaults(json=False)
+            cmd.add_argument("--version", required=True, help="operator's application version label")
+            for name in (*effect.ARTIFACTS, "before", "expected", "out"):
+                cmd.add_argument("--" + name, type=Path, required=True)
+        else:
+            cmd.add_argument("--trial", type=Path, required=True)
+            cmd.add_argument("--run", required=True, help="independently saved application run SHA256")
+            cmd.add_argument("--result", required=True, help="independently saved driver result SHA256")
             cmd.add_argument("--json", action="store_true")
     source = sub.add_parser("verify-source", help="recompute a publisher export offline")
     source.set_defaults(json=False)
@@ -164,6 +180,10 @@ def report(args, contract, rows, selected):
 def main():
     args = arguments()
     try:
+        if args.mode == "app-plan":
+            return effect.prepare(args)
+        if args.mode == "check-app":
+            return effect.verify(args)
         if args.mode in ("gate", "check-gate"):
             if args.mode == "gate":
                 args.record = args.out
