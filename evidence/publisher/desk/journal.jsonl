@@ -1,0 +1,4 @@
+{"gateway":"ticket-desk-3","op":"put","puback_hex":"40020009","publish_hex":"3315000c6465736b2f7072696e7465720009756e697435","release":"desk-21","seq":217}
+{"gateway":"ticket-desk-3","op":"put","puback_hex":"4002000a","publish_hex":"3312000a6465736b2f7061706572000a77696465","release":"desk-21","seq":218}
+{"gateway":"ticket-desk-3","op":"delete","puback_hex":"4002000b","publish_hex":"330f000b6465736b2f62616e6e6572000b","release":"desk-21","seq":219}
+{"gateway":"ticket-desk-3","op":"put","puback_hex":"4002000c","publish_hex":"3315000c6465736b2f7072696e746572000c756e697436","release":"desk-21","seq":220}

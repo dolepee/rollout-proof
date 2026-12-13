@@ -1,0 +1,37 @@
+{
+  "gateway": "field-reader",
+  "release": "withdrawal-02",
+  "base": 103,
+  "seed": {
+    "node/mode": "reduced",
+    "node/route": "retired",
+    "node/units": "degC",
+    "node/id": "floor2"
+  },
+  "changes": [
+    {
+      "seq": 104,
+      "op": "put",
+      "topic": "node/mode",
+      "value": "check"
+    },
+    {
+      "seq": 105,
+      "op": "delete",
+      "topic": "node/route",
+      "value": null
+    },
+    {
+      "seq": 106,
+      "op": "put",
+      "topic": "node/ceiling",
+      "value": "28"
+    },
+    {
+      "seq": 107,
+      "op": "put",
+      "topic": "node/mode",
+      "value": "observe"
+    }
+  ]
+}

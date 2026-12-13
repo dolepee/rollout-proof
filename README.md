@@ -1,18 +1,79 @@
 # Rollout Proof for QNX
 
-Rollout Proof rehearses process upgrades, rollbacks, and recovery on QNX OS 8.0. Start with Mosquitto. The tested upgrade kept the retained message, both rollback orders failed after a database format change, and restarting the newer broker recovered both retained messages. The codelab shows the release decision, then how to reproduce it. [Mosquitto codelab](examples/mqtt/README.md)
+A gateway can reconnect successfully and serve a setting that was deliberately deleted. Rollout Proof rehearses the recovery on an isolated QNX 8 guest before anyone reconnects clients. It answers a release engineer's question: **if this update must be withdrawn, which available plan meets our state requirements after the older service restarts?**
 
-## Verify it without a QNX licence
+## Check a real publisher before reconnecting clients
 
-A judge or reviewer with only Python 3 can recompute the entire decision from
-the recorded evidence. No SDK, no QEMU:
+A standard Eclipse Paho client sent four retained writes to Mosquitto **2.1.4** on QNX 8. Among them was a deletion. When a second QNX guest running **2.0.23** restored the baseline and replayed only positive writes, the retired banner came back. Replaying the complete acknowledged journal met all four requirements after restart.
+
+Run these independently with Python 3.10+. They recheck the raw source and destination recordings without network access, an SDK or a guest. They do not boot QNX or deploy anything.
 
 ```sh
-python3 verify-report.py evidence/qnx-8.0.0-clean-checkout.txt --require-mqtt --require-provenance \
-    --mqtt-recovery evidence/qnx-8.0.0-mqtt-recovery.txt --html rollout-report.html
+python3 rollback.py example receipt --plan backup-positive   # HOLD, exit 2
+python3 rollback.py example receipt                          # backup-journal, exit 0
 ```
 
-Expected: nine `PASS` lines and exit 0. Full walkthrough: [docs/using-rollout-proof.md](docs/using-rollout-proof.md).
+[Build the two upstream releases and observe a real Paho client](docs/observed-publisher.md). The operator supplies a logical seed and separate acceptance requirements, **not a script of expected writes**. A local adapter checks actual broker replies on guest loopback before acknowledging the publisher. This is a constrained, single writer test using synthetic settings and a fresh clean connection per write. It does not establish a format incompatibility between these releases.
+
+## Prefer a scripted workload?
+
+A ticket desk's last publisher change moved printing to unit 6. An earlier change removed its spring banner. Restoring a backup and reapplying only positive writes brings that banner back. The following commands reconstruct the decision from two separate QNX sessions, including the source acknowledgements. Use Python 3.10+ from this checkout. No SDK, network or additional packages are needed for replay.
+
+```sh
+python3 rollback.py example desk --plan backup-positive   # HOLD, exit 2
+python3 rollback.py example desk                          # backup-journal, exit 0
+```
+
+[Run the lab publisher, check compatibility and rehearse its actual export](docs/capture-publisher.md). Supply ordinary JSON settings and a separate release requirement. New publisher and import runs support exact topic names up to 96 ASCII bytes and printable UTF-8 settings up to 512 bytes. No custom client, wire encoding or serial extraction is needed. This is a synthetic, single writer MQTT lab, not a data collector for production brokers. The guest boot and Mosquitto interfaces are deliberately narrow.
+
+## Already have an application export?
+
+Give the operator command a logical MQTT baseline, an ordered journal of actual publisher acknowledgements, the settings the application must see after rollback, and the profile of a compatible disposable QNX guest. No source edits required. The operator checks the release contract independently of the application export.
+
+[How to import your own evidence and rehearse it on QNX](docs/imported-release.md). The small import adapter supports a defined retained MQTT subset, not general databases or arbitrary QNX installations.
+
+### What happens when the requirements change?
+
+The packing label example uses an actual subscriber export and three acknowledged changes captured on an independent QNX session with synthetic data. Another guest snapshot tested each plan **after restarting** the destination broker. Run these checks separately with Python 3.10+ from the project root. No licence or network is required to read the recordings.
+
+```sh
+python3 rollback.py example packing --plan backup-positive   # exit 2: deleted setting returned
+python3 rollback.py example packing                          # exit 0: full journal, 4/4
+python3 rollback.py example packing-hold                     # exit 2: no qualifying plan
+```
+
+The last recording uses the **same baseline and journal**. Only the operator's requirement changes. It asks for `compact`, but the last acknowledged style was `bold`. Even the best recovery returns 3/4. No plan qualifies. Missing or stale evidence is a different result: stop with exit 3.
+
+All examples are isolated release rehearsals, not deployments. The historical broker versions in the earlier recordings must not be put into service. This repository contains no broker or QNX image binaries.
+
+## Two additional workload controls
+
+```sh
+python3 rollback.py example line --plan backup-positive  # HOLD, exit 2
+python3 rollback.py example line                         # backup-journal, exit 0
+python3 rollback.py example field                        # inventory, exit 0
+```
+
+| Finishing line recovery | Requirements met | What the fresh subscriber saw |
+| --- | ---: | --- |
+| Restore the backup | 1/4 | Wrong line, deleted setting back, new setting missing |
+| Replay only the changes onto an empty broker | 3/4 | Lost the unchanged setting |
+| Restore and apply only positive writes | 3/4 | Deleted setting came back |
+| Restore and replay the complete acknowledged journal | 4/4 | All four requirements met after restart |
+
+The field reader has a complete current inventory. An empty broker loaded from that simpler source meets 5/5, as does backup plus the full journal. A missing, stale or inconsistent receipt stops the check with exit 3. These are **synthetic release rehearsals**, not permission to deploy. Missing values are bounded observations with a positive control, not a permanent guarantee.
+
+[Rehearse a new contract on QNX, inspect the evidence and understand the limits](docs/mandatory-rollback.md). The historical broker pair demonstrates a real persistence format boundary. **Do not deploy these obsolete versions.**
+
+## Earlier question: may the updated service stay?
+
+The separate [two-message codelab](examples/mqtt/README.md) allows the newer broker to restart. That is different from the mandatory return above. Run the original comparison without a QNX licence:
+
+```sh
+python3 verify-recovery-choices.py
+```
+
+The in-place downgrade recovered **0/2** retained messages; the pre-upgrade backup started but recovered **1/2**; restarting the newer broker on the existing checkpoint recovered **2/2**. The tool verifies the original suite **and** a separate backup comparison; it does not run a new QNX guest. See [which evidence it checked](docs/recovery-choices.md).
 
 ## Point it at your own components
 
@@ -22,9 +83,9 @@ manifest directives, the adapter contract (`<adapter> upgrade|rollback
 codes (`0` verified, `2` blocked, `3` inconclusive). Start from
 `workloads/mqtt.conf` and swap the adapter.
 
-## Verify the clean-checkout QNX run
+## Verify the earlier native suite
 
-The [clean-checkout capture](evidence/qnx-8.0.0-clean-checkout.txt) records the full suite on QNX OS 8.0.0 in x86-64 QEMU, including both native Mosquitto gate decisions. A separate [recovery capture](evidence/qnx-8.0.0-mqtt-recovery.txt) shows both retained messages coming back after the old broker rejected rollback and 1.5.6 restarted on the same database.
+This command checks the native suite and newer broker restart, not the backup comparison or the new withdrawal evidence. The [clean-checkout capture](evidence/qnx-8.0.0-clean-checkout.txt) records the full suite on QNX OS 8.0.0 in x86-64 QEMU, including both native Mosquitto gate decisions. A separate [recovery capture](evidence/qnx-8.0.0-mqtt-recovery.txt) shows both retained messages coming back after the old broker rejected rollback and 1.5.6 restarted on the same database.
 
 ```sh
 python3 verify-report.py evidence/qnx-8.0.0-clean-checkout.txt --require-mqtt --require-provenance \

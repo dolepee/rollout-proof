@@ -1,0 +1,14 @@
+{
+  "schema": "qnx-import/1",
+  "gateway": "ticket-desk-3",
+  "release": "desk-21",
+  "base": 216,
+  "tip": 220,
+  "destination": "1.5.5",
+  "required": {
+    "desk/lang": "english",
+    "desk/printer": "unit6",
+    "desk/banner": null,
+    "desk/paper": "wide"
+  }
+}

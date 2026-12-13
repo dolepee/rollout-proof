@@ -1,0 +1,23 @@
+{
+  "base": 216,
+  "baseline_sha256": "276c0ebc6f4cf875ac84557054984066e304c19b335178b4d2d4174f3001fbd8",
+  "destination": "1.5.5",
+  "gateway": "ticket-desk-3",
+  "journal_sha256": "7dfc88bdafb9108b1ae0eaace8fb458063e211fcc5c778308d46ef4e04d82c58",
+  "release": "desk-21",
+  "required": {
+    "desk/banner": null,
+    "desk/lang": "english",
+    "desk/paper": "wide",
+    "desk/printer": "unit6"
+  },
+  "schema": "qnx-import/1",
+  "target": {
+    "broker_sha256": "1b964697a61818ccee919347abdbc13e98a68f6adcd3f8a90291198dda690473",
+    "disk_sha256": "36e1cf9d18964556b6c72cdb3d753054974db65a51414fe8b369e596586f7b2b",
+    "ifs_sha256": "1a4251516fefd164a7b812abc5b442d0434151087d69d78bf7e6684eb36ba0b8",
+    "ready": "RESTORE_COMPARE_STATUS=0",
+    "version": "1.5.5"
+  },
+  "tip": 220
+}

@@ -1,0 +1,3 @@
+{"gateway":"packstation-7","release":"pack-rc7","seq":901,"op":"put","publish_hex":"3313000a7061636b2f7374796c65012d706c61696e","puback_hex":"4002012d"}
+{"gateway":"packstation-7","release":"pack-rc7","seq":902,"op":"delete","publish_hex":"3310000c7061636b2f72657469726564012e","puback_hex":"4002012e"}
+{"gateway":"packstation-7","release":"pack-rc7","seq":903,"op":"put","publish_hex":"3312000a7061636b2f7374796c65012f626f6c64","puback_hex":"4002012f"}

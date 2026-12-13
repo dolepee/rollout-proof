@@ -1,0 +1,23 @@
+{
+  "base": 322,
+  "baseline_sha256": "2ecddf3100e388f6796ee974c9c6c89a288ad03975e1b0796e2e3d57652b4ce4",
+  "destination": "1.5.5",
+  "gateway": "terminal-two",
+  "journal_sha256": "d89192f8dda6c3da0ef65c3d6efc6aa36eab726475c52ff7651b086aef0b1cab",
+  "release": "receipt-18",
+  "required": {
+    "kiosk/banner": null,
+    "kiosks/departures/receipt/translation": "\u00c0 bient\u00f4t \u2022 \u1eb9 \u1e63\u00e9 \ud83d\ude89",
+    "retail/kiosks/airport-terminal-two/departures/concourses/north/passenger-services/label-template": "{\"locale\":\"fr_CA\",\"mode\":\"thermal\",\"title\":\"R\u00e9ception des bagages\",\"display\":\"Caf\u00e9 24 \u2022 Comptoir des d\u00e9parts\",\"currency\":\"CAD\",\"lines\":[\"Imprimez une copie pour vous.\",\"Pr\u00e9sentez le re\u00e7u \u00e0 l\u2019\u00e9quipe de service avant le d\u00e9part.\",\"Conservez votre num\u00e9ro de dossier.\",\"Gardez vos bagages avec vous.\",\"Suivez les indications au comptoir des d\u00e9parts.\",\"Merci de votre visite et bon voyage.\"],\"parameters\":{\"width\":58,\"alignment\":\"centre\"},\"footer\":\"Information disponible au comptoir du terminal nord A\"}",
+    "site/01": "test"
+  },
+  "schema": "qnx-import/1",
+  "target": {
+    "broker_sha256": "1b964697a61818ccee919347abdbc13e98a68f6adcd3f8a90291198dda690473",
+    "disk_sha256": "36e1cf9d18964556b6c72cdb3d753054974db65a51414fe8b369e596586f7b2b",
+    "ifs_sha256": "1a4251516fefd164a7b812abc5b442d0434151087d69d78bf7e6684eb36ba0b8",
+    "ready": "RESTORE_COMPARE_STATUS=0",
+    "version": "1.5.5"
+  },
+  "tip": 325
+}

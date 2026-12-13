@@ -1,0 +1,7 @@
+{
+  "version": "2.0.23",
+  "ready": "ROLLOUT_LAB_READY=1",
+  "broker_sha256": "7ebb7133a51aba3fec66898df75c349c5b9900bb57ec7b85d5ca485f15b1485e",
+  "ifs_sha256": "65cbc475e8df0ea7dd777626fd80a1c4f325c8cf3b41400e9f8de8a4648fbfa6",
+  "disk_sha256": "0ec31e5ad4de8bd9f6b4e743e6bb91a4d07bc084112ff6799720c8c01adaeff3"
+}

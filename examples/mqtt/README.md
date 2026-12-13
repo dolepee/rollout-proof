@@ -10,6 +10,8 @@ Mosquitto 1.5.5 and 1.5.6 both passed their matched-version smoke checks on QNX.
 | Block both rollback orders | After 1.5.6 saved format 4, 1.5.5 exited 1 and delivered no retained message. The gate exited 2. |
 | Recover by restarting 1.5.6 | Two fresh subscribers received both exact messages, including one accepted after the upgrade. The database hash matched across the failed rollback and restart. |
 
+To compare the old-backup alternative (one of two messages) with both branches above, run `python3 verify-recovery-choices.py` from the repository root. This checks the base capture and the separate archived backup comparison offline. [Evidence and limits](../../docs/recovery-choices.md).
+
 From the repository root, verify the recorded run. Open `rollout-report.html` and select **Mosquitto** in the report navigation to inspect both gate receipts and the recovered payloads.
 
 ```sh

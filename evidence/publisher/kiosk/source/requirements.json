@@ -1,0 +1,14 @@
+{
+  "schema": "qnx-import/1",
+  "gateway": "terminal-two",
+  "release": "receipt-18",
+  "base": 322,
+  "tip": 325,
+  "destination": "1.5.5",
+  "required": {
+    "site/01": "test",
+    "retail/kiosks/airport-terminal-two/departures/concourses/north/passenger-services/label-template": "{\"locale\":\"fr_CA\",\"mode\":\"thermal\",\"title\":\"Réception des bagages\",\"display\":\"Café 24 • Comptoir des départs\",\"currency\":\"CAD\",\"lines\":[\"Imprimez une copie pour vous.\",\"Présentez le reçu à l’équipe de service avant le départ.\",\"Conservez votre numéro de dossier.\",\"Gardez vos bagages avec vous.\",\"Suivez les indications au comptoir des départs.\",\"Merci de votre visite et bon voyage.\"],\"parameters\":{\"width\":58,\"alignment\":\"centre\"},\"footer\":\"Information disponible au comptoir du terminal nord A\"}",
+    "kiosk/banner": null,
+    "kiosks/departures/receipt/translation": "À bientôt • ẹ ṣé 🚉"
+  }
+}
