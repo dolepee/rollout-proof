@@ -1,0 +1,18 @@
+{
+  "schema": "qnx-rollback/1",
+  "gateway": "finishing-line",
+  "release": "withdrawal-01",
+  "destination": "1.5.5",
+  "withdraw": "1.5.6",
+  "base": 40,
+  "tip": 43,
+  "writer_sha256": "76a6bf22201bec88abb4ae0a588f43219557e773ddcca273646b71c9cf0a6d38",
+  "inventory_sha256": null,
+  "required": {
+    "cfg/line": "ba4788b226aa8dc2e6dc74248bb9f618cfa8c959e0c26c147be48f6839a0b088",
+    "cfg/new": "279b8a60f444fa8b6275687ce7e44363d97f72f88e4a3285baf0d9ed812e4061",
+    "cfg/retired": null,
+    "cfg/stable": "96f6549c6b97a641e4d1099e39ebf966e649de64f5bf8274d27afad33541e702"
+  },
+  "witness": "cfg/line"
+}

@@ -1,0 +1,23 @@
+{
+  "base": 900,
+  "baseline_sha256": "ab89869522af177d2fb37a820189bf4b666285b17a9f6aca9bcc1d1b6e508d9b",
+  "destination": "1.5.5",
+  "gateway": "packstation-7",
+  "journal_sha256": "9651f5f240badd9071bba3e8d455f3cc3add3c59e257eedc226dcf6555fe4ce2",
+  "release": "pack-rc7",
+  "required": {
+    "pack/lang": "english",
+    "pack/paper": "A4",
+    "pack/retired": null,
+    "pack/style": "compact"
+  },
+  "schema": "qnx-import/1",
+  "target": {
+    "broker_sha256": "1b964697a61818ccee919347abdbc13e98a68f6adcd3f8a90291198dda690473",
+    "disk_sha256": "36e1cf9d18964556b6c72cdb3d753054974db65a51414fe8b369e596586f7b2b",
+    "ifs_sha256": "1a4251516fefd164a7b812abc5b442d0434151087d69d78bf7e6684eb36ba0b8",
+    "ready": "RESTORE_COMPARE_STATUS=0",
+    "version": "1.5.5"
+  },
+  "tip": 903
+}

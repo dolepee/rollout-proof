@@ -1,0 +1,11 @@
+{
+  "gateway": "field-reader",
+  "release": "withdrawal-02",
+  "tip": 107,
+  "values": {
+    "node/mode": "observe",
+    "node/units": "degC",
+    "node/id": "floor2",
+    "node/ceiling": "28"
+  }
+}

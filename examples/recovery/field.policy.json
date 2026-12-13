@@ -1,0 +1,19 @@
+{
+  "schema": "qnx-rollback/1",
+  "gateway": "field-reader",
+  "release": "withdrawal-02",
+  "destination": "1.5.5",
+  "withdraw": "1.5.6",
+  "base": 103,
+  "tip": 107,
+  "writer_sha256": "4dc70572ddbe8f8992eddc5f215d7f29ed3566bf5d1f489d96a214c0c06f151a",
+  "inventory_sha256": "7654078e0ae674e719c0859212e1f743e5269a91697ebeeabd7ba7cf6d03406e",
+  "required": {
+    "node/mode": "74e892c91130daa5e9c5ccdfa4555be059066ec373c5299559679abc05bbf304",
+    "node/route": null,
+    "node/units": "186a9d17218302d39f22b40e0eb63cc4f15aa0f3d6c988bdad5141ebcc558abb",
+    "node/id": "e8c1dfc2651cea3c967a20bec09abb141991ee2227e6c0174b7f58e95f8fa134",
+    "node/ceiling": "59e19706d51d39f66711c2653cd7eb1291c94d9b55eb14bda74ce4dc636d015a"
+  },
+  "witness": "node/mode"
+}

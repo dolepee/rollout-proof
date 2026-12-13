@@ -1,0 +1,14 @@
+{
+  "schema": "qnx-import/1",
+  "gateway": "packstation-7",
+  "release": "pack-rc7",
+  "base": 900,
+  "tip": 903,
+  "destination": "1.5.5",
+  "required": {
+    "pack/paper": "A4",
+    "pack/lang": "english",
+    "pack/retired": null,
+    "pack/style": "compact"
+  }
+}

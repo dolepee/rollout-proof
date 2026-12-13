@@ -1,0 +1,15 @@
+{
+  "gateway": "terminal-receipts",
+  "release": "guest-r12",
+  "base": 704,
+  "source": {
+    "version": "2.1.4",
+    "broker_sha256": "62471e132298947cc0ae12074f3528a97d6af4c388f2071cc39bb3be411e2dc6"
+  },
+  "seed": {
+    "desk/lang": "en",
+    "station/label/device": "head-A",
+    "station/banner": "spring"
+  },
+  "client_id": "deskApp"
+}

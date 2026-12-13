@@ -1,0 +1,30 @@
+{
+  "gateway": "finishing-line",
+  "release": "withdrawal-01",
+  "base": 40,
+  "seed": {
+    "cfg/line": "blue",
+    "cfg/retired": "legacy",
+    "cfg/stable": "constant"
+  },
+  "changes": [
+    {
+      "seq": 41,
+      "op": "put",
+      "topic": "cfg/line",
+      "value": "green"
+    },
+    {
+      "seq": 42,
+      "op": "delete",
+      "topic": "cfg/retired",
+      "value": null
+    },
+    {
+      "seq": 43,
+      "op": "put",
+      "topic": "cfg/new",
+      "value": "added"
+    }
+  ]
+}

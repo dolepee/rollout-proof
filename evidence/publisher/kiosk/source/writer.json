@@ -1,0 +1,34 @@
+{
+  "gateway": "terminal-two",
+  "release": "receipt-18",
+  "base": 322,
+  "source": {
+    "version": "1.5.6",
+    "broker_sha256": "083027ba47eb1eed9080d760b026c7b34aaf331479940d22be056d03dd6c7f5e"
+  },
+  "seed": {
+    "site/01": "test",
+    "retail/kiosks/airport-terminal-two/departures/concourses/north/passenger-services/label-template": "{\"locale\":\"fr_CA\",\"mode\":\"inkjet\"}",
+    "kiosk/banner": "spring"
+  },
+  "changes": [
+    {
+      "seq": 323,
+      "op": "put",
+      "topic": "retail/kiosks/airport-terminal-two/departures/concourses/north/passenger-services/label-template",
+      "value": "{\"locale\":\"fr_CA\",\"mode\":\"thermal\",\"title\":\"Réception des bagages\",\"display\":\"Café 24 • Comptoir des départs\",\"currency\":\"CAD\",\"lines\":[\"Imprimez une copie pour vous.\",\"Présentez le reçu à l’équipe de service avant le départ.\",\"Conservez votre numéro de dossier.\",\"Gardez vos bagages avec vous.\",\"Suivez les indications au comptoir des départs.\",\"Merci de votre visite et bon voyage.\"],\"parameters\":{\"width\":58,\"alignment\":\"centre\"},\"footer\":\"Information disponible au comptoir du terminal nord A\"}"
+    },
+    {
+      "seq": 324,
+      "op": "delete",
+      "topic": "kiosk/banner",
+      "value": null
+    },
+    {
+      "seq": 325,
+      "op": "put",
+      "topic": "kiosks/departures/receipt/translation",
+      "value": "À bientôt • ẹ ṣé 🚉"
+    }
+  ]
+}

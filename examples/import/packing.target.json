@@ -1,0 +1,7 @@
+{
+  "version": "1.5.5",
+  "ready": "RESTORE_COMPARE_STATUS=0",
+  "broker_sha256": "1b964697a61818ccee919347abdbc13e98a68f6adcd3f8a90291198dda690473",
+  "ifs_sha256": "1a4251516fefd164a7b812abc5b442d0434151087d69d78bf7e6684eb36ba0b8",
+  "disk_sha256": "36e1cf9d18964556b6c72cdb3d753054974db65a51414fe8b369e596586f7b2b"
+}

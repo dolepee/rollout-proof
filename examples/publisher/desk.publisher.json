@@ -1,0 +1,40 @@
+{
+  "gateway": "ticket-desk-3",
+  "release": "desk-21",
+  "base": 216,
+  "source": {
+    "version": "1.5.6",
+    "broker_sha256": "083027ba47eb1eed9080d760b026c7b34aaf331479940d22be056d03dd6c7f5e"
+  },
+  "seed": {
+    "desk/lang": "english",
+    "desk/printer": "unit4",
+    "desk/banner": "spring"
+  },
+  "changes": [
+    {
+      "seq": 217,
+      "op": "put",
+      "topic": "desk/printer",
+      "value": "unit5"
+    },
+    {
+      "seq": 218,
+      "op": "put",
+      "topic": "desk/paper",
+      "value": "wide"
+    },
+    {
+      "seq": 219,
+      "op": "delete",
+      "topic": "desk/banner",
+      "value": null
+    },
+    {
+      "seq": 220,
+      "op": "put",
+      "topic": "desk/printer",
+      "value": "unit6"
+    }
+  ]
+}

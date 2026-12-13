@@ -1,0 +1,10 @@
+{
+  "gateway": "packstation-7",
+  "release": "pack-rc7",
+  "base": 900,
+  "values": {
+    "pack/paper": "A4",
+    "pack/lang": "english",
+    "pack/retired": "legacy"
+  }
+}
