@@ -1,0 +1,173 @@
+"""Optional app-owner readback for one already qualified shared-topic rehearsal.
+
+This is a data interchange, not a driver. Only the app owner runs their
+application and read-only observer, or exports the corresponding observations
+from existing tooling. A pinned observation is not an attestation of honesty.
+"""
+import json
+import secrets
+
+from . import shared
+from .contract import digest, encoded, exact, need, parse, pin, read
+from .engine import save
+
+SCHEMA = "qnx-shared-app/1"
+ROLES = ("station", "audit")
+LIMIT = 262144
+
+
+def value(role, observed):
+    def printable(s):
+        return type(s) is str and s.isprintable() and 0 < len(s.encode()) <= 512
+
+    if role == "station":
+        need(printable(observed), "station readback must be one nonempty printable value")
+    else:
+        need(type(observed) is list and len(observed) <= 32 and all(printable(v) for v in observed),
+             "audit readback must be a bounded ordered list of printable values")
+    return observed
+
+
+def context(args):
+    task, source, facts = shared.evidence(args)
+    row = facts["observations"][task["plan"]]
+    broker = dict(source=task["source"], run=args.run, result=args.result, plan=task["plan"],
+                  checkpoint=row["checkpoint_sha256"], contract=source.contract, topic=source.topic,
+                  clients=dict(station=(task["station"]["replacement_id"] if not row["station_resumed"]
+                                        else task["station"]["client_id"]), audit=task["audit"]["client_id"]),
+                  streams={role: row[role] for role in ROLES}, audit_history=task["audit"]["history"])
+    if task["schema"] == shared.EXTERNAL_SCHEMA:
+        # Only evidence() may supply this binding. Never import backup state
+        # here or accept a separately supplied summary of its delivery result.
+        checkpoint = task["checkpoint"]
+        need(facts["backup_sha256"] == checkpoint["sha256"] and row["station_resumed"] and row["audit_resumed"],
+             "owned checkpoint must preserve the approved backup and both original subscriptions")
+        broker["owned_checkpoint"] = dict(
+            schema=task["schema"], backup_sha256=checkpoint["sha256"],
+            facts_sha256=digest(shared.canonical(checkpoint["facts"])),
+            initial_queues=facts["initial_queues"])
+    return broker, row["errors"]
+
+
+def scope(task):
+    exact(task, "schema nonce broker policy")
+    need(task["schema"] == SCHEMA and pin(task["nonce"]), "bad application request")
+    p = task["policy"]
+    exact(p, "station audit")
+    for role in ROLES:
+        row = p[role]
+        fields = "observer baseline before" + (" expected" if role == "station" else "")
+        exact(row, fields)
+        need(pin(row["observer"]) and pin(row["baseline"]), "pin observer identity and approved starting snapshot")
+        value(role, row["before"])
+    value("station", p["station"]["expected"])
+    need(len(p["audit"]["before"]) <= 16, "audit starting prefix needs at most 16 values")
+
+
+def checkpoints(task, run, role):
+    # Stable order even when two updates have identical payloads. These are
+    # rendezvous IDs for an observer, never executable instructions.
+    stream = task["broker"]["streams"][role]
+    steps = [("before", None)] + [("commit", item) for item in stream] + [("reopen", None)]
+    return [dict(stage=stage, payload=payload, step=digest(encoded(
+        [run, role, i, stage, payload]))) for i, (stage, payload) in enumerate(steps)]
+
+
+def pinned(path, expected):
+    raw = read(path, LIMIT)
+    need(pin(expected) and digest(raw) == expected, "application input differs from its saved pin")
+    obj = parse(raw)
+    need(shared.canonical(obj) == raw, "require canonical records")
+    return obj
+
+
+def report(args, broker, status, errors, observed=None):
+    result = dict(status=status, qualified=broker["plan"] if status == 0 else None, broker=broker,
+                  errors=errors, app_run=getattr(args, "app_run", None), deployment=False)
+    if observed is not None:
+        result["readbacks"] = observed
+        result["readback_receipts"] = {r: getattr(args, r + "_receipt") for r in ROLES}
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+    else:
+        print("REHEARSAL APPLICATION READBACK | app-owner observations of recorded QNX deliveries")
+        print("Requested:", broker["plan"], "| broker result:", broker["result"])
+        if "owned_checkpoint" in broker:
+            print("Stopped backup SHA256:", broker["owned_checkpoint"]["backup_sha256"],
+                  "| post-replay checkpoint SHA256:", broker["checkpoint"])
+        print("QUALIFIED IN REHEARSAL (exit 0)" if status == 0 else "HOLD (exit 2)")
+        for role, reason in errors.items():
+            print(role + ":", reason)
+        print("This is not native application execution, attribution or deployment authorization.")
+    return status
+
+
+def prepare(args):
+    broker, blocked = context(args)
+    if blocked:
+        return report(args, broker, 2, {"broker": "requested broker plan held; no application request produced"})
+    policy = parse(read(args.policy, 65536))
+    task = dict(schema=SCHEMA, nonce=secrets.token_hex(32), broker=broker, policy=policy)
+    scope(task)
+    raw = shared.canonical(task)
+    root = args.out
+    need(all(not root.resolve().is_relative_to(p.resolve()) for p in (args.trial, args.record)),
+         "keep the application request separate from broker and source evidence")
+    root.mkdir(mode=0o700, parents=True, exist_ok=False)
+    save(root/"request.json", raw)
+    run = digest(raw)
+    result = dict(prepared=True, app_run=run, request=task,
+                  steps={r: checkpoints(task, run, r) for r in ROLES}, deployment=False)
+    if args.json:
+        print(json.dumps(result, sort_keys=True))
+    else:
+        print("PREPARED ONLY | no application or guest ran")
+        print(json.dumps(result, sort_keys=True))
+        print("App Run SHA256:", run)
+    return 0
+
+
+def assess(task, run, role, obs):
+    exact(obs, "schema run role observer samples")
+    policy = task["policy"][role]
+    need((obs["schema"], obs["run"], obs["role"], obs["observer"]) ==
+         (SCHEMA, run, role, policy["observer"]), "different app run, role or approved observer")
+    steps = checkpoints(task, run, role)
+    samples = obs["samples"]
+    need(type(samples) is list and len(samples) == len(steps), "incomplete or extra readbacks")
+    seen, last, out, failures = {}, None, [], []
+    for n, (sample, step) in enumerate(zip(samples,steps)):
+        exact(sample, "step snapshot value")
+        snapshot = sample["snapshot"]
+        observed = value(role, sample["value"])
+        need(pin(snapshot) and step["step"] == sample["step"], "wrong readback checkpoint or delivery position")
+        fingerprint = digest(encoded(observed))
+        need(seen.setdefault(snapshot, fingerprint) == fingerprint, "contradictory readback of the same saved state")
+        if n == 0:
+            need(snapshot == policy["baseline"] and observed == policy["before"], "wrong starting app state")
+        elif step["stage"] == "reopen":
+            need((snapshot, observed) == last, "final reopened state differs without a delivery")
+        else:
+            expected = (policy["expected"] if role == "station" else
+                        policy["before"] + task["broker"]["audit_history"][:n])
+            if observed != expected:
+                failures.append(n)
+        last = snapshot, observed
+        out.append(dict(stage=step["stage"], **sample))
+    return out, failures
+
+
+def verify(args):
+    broker, blocked = context(args)
+    if blocked:
+        return report(args, broker, 2, {"broker": "requested broker plan held; app observations cannot override it"})
+    task = pinned(args.app_request, args.app_run)
+    scope(task)
+    need(task["broker"] == broker, "application request belongs to a different broker plan, receipt or checkpoint")
+    readbacks, errors = {}, {}
+    for role in ROLES:
+        obs = pinned(getattr(args, role), getattr(args, role + "_receipt"))
+        readbacks[role], fail = assess(task, args.app_run, role, obs)
+        if fail:
+            errors[role] = fail
+    return report(args, broker, 2 if errors else 0, errors, readbacks)

@@ -1,0 +1,14 @@
+{
+  "gateway": "Book3",
+  "release": "springrep",
+  "base": 1335,
+  "tip": 1340,
+  "topic": "library/rack",
+  "schema": "qnx-shared-audit/1",
+  "client_id": "Librarian",
+  "history": [
+    "pocket",
+    "pocket",
+    "pocket"
+  ]
+}

@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from recovery.contract import PLANS, need, parse, policy, read
-from recovery import effect, gate, handoff, imported, publisher, shared
+from recovery import effect, gate, handoff, imported, publisher, shared, shared_app
 from recovery.engine import capture, verify
 
 ROOT = Path(__file__).resolve().parent
@@ -110,13 +110,34 @@ def arguments():
         if mode == "shared-plan":
             for name in ("station", "audit", "out"):
                 cmd.add_argument("--" + name, type=Path, required=True)
+            cmd.add_argument("--checkpoint", type=Path, help="stopped operator-owned QNX lab checkpoint")
+            cmd.add_argument("--checkpoint-pin", help="separately approved checkpoint SHA256")
+            cmd.add_argument("--checkpoint-facts", type=Path, help="separately declared lab scope and initial queues")
         else:
             cmd.add_argument("--trial", type=Path, required=True)
             cmd.add_argument("--run", required=True, help="independently approved run SHA256")
             if mode == "run-shared":
                 cmd.add_argument("--guest", type=Path, required=True)
+                cmd.add_argument("--checkpoint", type=Path, help="same approved checkpoint, opened read-only")
             else:
                 cmd.add_argument("--result", required=True, help="independently saved result SHA256")
+    for mode, message in (("shared-app-plan", "pin app-owner readbacks for one shared-topic broker decision"),
+                          ("check-shared-app", "check two app-owner readbacks without executing callbacks")):
+        cmd = sub.add_parser(mode, help=message, allow_abbrev=False)
+        for name in ("record", "trial"):
+            cmd.add_argument("--" + name, type=Path, required=True)
+        cmd.add_argument("--plan", choices=shared.PLANS, required=True)
+        for name in ("receipt", "run", "result"):
+            cmd.add_argument("--" + name, required=True)
+        cmd.add_argument("--json", action="store_true")
+        if mode == "shared-app-plan":
+            for name in ("policy", "out"):
+                cmd.add_argument("--" + name, type=Path, required=True)
+        else:
+            for name in ("app_request", "station", "audit"):
+                cmd.add_argument("--" + name.replace("_","-"), type=Path, required=True)
+            for name in ("app_run", "station_receipt", "audit_receipt"):
+                cmd.add_argument("--" + name.replace("_","-"), required=True)
     source = sub.add_parser("verify-source", help="recompute a publisher export offline")
     source.set_defaults(json=False)
     source.add_argument("--record", type=Path, required=True)
@@ -215,6 +236,10 @@ def report(args, contract, rows, selected):
 def main():
     args = arguments()
     try:
+        if args.mode == "shared-app-plan":
+            return shared_app.prepare(args)
+        if args.mode == "check-shared-app":
+            return shared_app.verify(args)
         if args.mode == "shared-plan":
             return shared.prepare(args)
         if args.mode == "run-shared":

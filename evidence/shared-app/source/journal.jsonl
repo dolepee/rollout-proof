@@ -1,0 +1,3 @@
+{"gateway":"build-fetch","op":"put","puback_hex":"40020001","publish_hex":"331a001063692f66657463682f6261636b656e640001686561642d44","release":"december-proof","seq":3812}
+{"gateway":"build-fetch","op":"put","puback_hex":"40020002","publish_hex":"331a001063692f66657463682f6261636b656e640002686561642d42","release":"december-proof","seq":3813}
+{"gateway":"build-fetch","op":"put","puback_hex":"40020003","publish_hex":"331a001063692f66657463682f6261636b656e640003686561642d44","release":"december-proof","seq":3814}

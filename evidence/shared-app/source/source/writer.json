@@ -1,0 +1,13 @@
+{
+  "gateway": "build-fetch",
+  "release": "december-proof",
+  "base": 3811,
+  "source": {
+    "version": "2.1.4",
+    "broker_sha256": "62471e132298947cc0ae12074f3528a97d6af4c388f2071cc39bb3be411e2dc6"
+  },
+  "seed": {
+    "ci/fetch/backend": "head-A"
+  },
+  "client_id": "BuildRelease"
+}

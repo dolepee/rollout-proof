@@ -1,0 +1,13 @@
+{
+  "gateway": "Book3",
+  "release": "springrep",
+  "base": 1335,
+  "tip": 1340,
+  "topic": "library/rack",
+  "schema": "qnx-shared-station/1",
+  "client_id": "RackLabel",
+  "current": "pocket",
+  "reconnect": "resume-required",
+  "replacement_id": null,
+  "old_stays_offline": false
+}

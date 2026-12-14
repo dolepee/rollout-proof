@@ -1,0 +1,11 @@
+{
+  "gateway": "build-fetch",
+  "release": "december-proof",
+  "base": 3811,
+  "tip": 3814,
+  "schema": "qnx-import/1",
+  "destination": "2.0.23",
+  "required": {
+    "ci/fetch/backend": "head-D"
+  }
+}
