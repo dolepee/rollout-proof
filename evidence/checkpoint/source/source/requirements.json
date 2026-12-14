@@ -1,0 +1,14 @@
+{
+  "gateway": "Book3",
+  "release": "springrep",
+  "base": 1335,
+  "tip": 1340,
+  "destination": "2.0.23",
+  "schema": "qnx-import/1",
+  "required": {
+    "library/rack": "pocket",
+    "library/edition": "No. 3",
+    "library/promo": null,
+    "library/theme": "lake"
+  }
+}

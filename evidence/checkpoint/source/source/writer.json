@@ -1,0 +1,15 @@
+{
+  "gateway": "Book3",
+  "release": "springrep",
+  "base": 1335,
+  "client_id": "LibraryEditor",
+  "source": {
+    "version": "2.1.4",
+    "broker_sha256": "62471e132298947cc0ae12074f3528a97d6af4c388f2071cc39bb3be411e2dc6"
+  },
+  "seed": {
+    "library/rack": "folio",
+    "library/promo": "overdue alert",
+    "library/theme": "lake"
+  }
+}

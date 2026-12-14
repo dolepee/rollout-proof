@@ -31,7 +31,9 @@ Expect **HOLD, exit 2**. This operator says the printer route is a replaceable s
 
 **Can the workers hand over one role?** Both counters finish with the right setting, but if B reconnects first, both briefly advertise Express. [Check both orders from the same QNX checkpoint](docs/handoff.md) against an operator rule allowing at most one active worker. The application files are observed on the host after each saved update, not continuously.
 
-**Does the same topic also feed an audit log?** A plan that protects a returning station can still lose the auditor’s transition history. [Check both obligations on one backup](docs/shared-topic.md) before qualifying a plan. Replacing the station is a separate option only if the old session can stay disconnected.
+**Does the same topic also feed an audit log?** A plan that protects a returning station can still lose the auditor’s transition history. [Check both obligations on one backup](docs/shared-topic.md) before qualifying a plan. Replacing the station is a separate option only if the old session can stay disconnected. The [stopped QNX lab checkpoint path](docs/stopped-checkpoint.md) checks whether work already waiting in the original session changes the decision.
+
+A qualifying broker receipt does not certify what either application saved or used. Replay one qualified app outcome and two holds from a clean checkout with `python3 examples/shared/readbacks.py`. [Bind two app-owner readbacks to that exact plan](docs/shared-app.md) when the release depends on both effects. To [check both effects from an owned stopped lab backup](docs/stopped-checkpoint.md#check-both-apps-after-the-owned-backup), replay the exact qualified broker receipt into separate trusted host applications.
 
 ## Check retained settings for new subscribers
 

@@ -130,6 +130,12 @@ Testing an alternative as the requested plan requires a new approval and trial.
   checkpoint, unknown session or partial or mixed recording. The check does not
   infer success or failure from silently missing data.
 
+## Already have your own stopped QNX lab backup?
+
+Use the [pinned checkpoint path](stopped-checkpoint.md) instead of reconstructing an empty queue. It tests a copied Mosquitto 2.0.23 lab checkpoint with both original clients, not an arbitrary broker database or a new clean station.
+The stopped-checkpoint record alone proves deliveries only. A qualifying
+requested plan can be used for a separate [paired host app readback](stopped-checkpoint.md#check-both-apps-after-the-owned-backup).
+
 ## When this is worth using
 
 Use the check when a fixed client may act on any delivered setting and another

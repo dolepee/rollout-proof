@@ -1,0 +1,17 @@
+{
+  "schema": "qnx-shared-checkpoint/1",
+  "origin": "operator-owned-stopped-qnx-lab",
+  "gateway": "Book3",
+  "release": "springrep",
+  "base": 1335,
+  "tip": 1340,
+  "topic": "library/rack",
+  "broker_version": "2.0.23",
+  "broker_sha256": "7ebb7133a51aba3fec66898df75c349c5b9900bb57ec7b85d5ca485f15b1485e",
+  "station_id": "RackLabel",
+  "audit_id": "Librarian",
+  "station_pending": [
+    "folio"
+  ],
+  "audit_pending": []
+}

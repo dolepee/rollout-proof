@@ -1,0 +1,154 @@
+# Rehearse a stopped checkpoint you already made
+
+Use this mode when the same approved MQTT journal can play differently against
+two **existing lab backups**. A new subscriber can get the right ending state
+while an old durable station still has a value waiting.
+
+This is not a way to load production backups. Use only your own stopped synthetic
+Mosquitto 2.0.23 checkpoint made on a licensed, isolated QNX 8 x86pc lab, from
+the same pinned broker build as the destination. Do not supply live files,
+untrusted database artifacts, credentials, customer data, or raw guest images.
+The same two approved clients must already have their durable exact-topic
+subscriptions. No subscriber is enrolled, replaced or reset for you. This
+is a rehearsal and never controls connected clients.
+
+## Recheck two observations without a guest
+
+The verified source sequence contains three identical `pocket` writes on
+`library/rack`; it also removes an old promotion and sets the edition.
+Two previously stopped brokers had the same retained baseline. Their station
+queues were different.
+
+| Requested full journal on restored checkpoint | Returning station | Returning auditor | Decision |
+| --- | --- | --- | --- |
+| Empty station queue | pocket, pocket, pocket | pocket, pocket, pocket | Qualified in rehearsal |
+| A pending folio before this window | folio, pocket, pocket, pocket | pocket, pocket, pocket | Hold |
+
+All four final retained settings matched in both runs. Compact replay lost
+two audit entries even in the empty case. An independently prepared backup
+with no durable station session stopped before any journal replay. A separate
+manual check can observe the same difference by reconnecting the same durable
+clients on sacrificial copies without subscribing again. The tool preserves
+the approved inputs, the native observations and the requested decision
+together so teammates can recheck them.
+
+```sh
+source=adde015248d1a3da1ba600a54393afef8afab4acbaa5b044f5866b93eeb1ce0f
+python3 rollback.py check-shared --record evidence/checkpoint/source --receipt "$source" \
+  --plan session-journal --trial evidence/checkpoint/empty \
+  --run 2d88284bdceb029b2facafac723ba173a871c128e503cbecd9708f6f8dcd7f16 --result d428d32814f05cbd3c86995e102cb07d19dd9533e83f338011ead1066ed63ecf
+# QUALIFIED IN REHEARSAL (0)
+python3 rollback.py check-shared --record evidence/checkpoint/source --receipt "$source" \
+  --plan session-journal --trial evidence/checkpoint/pending \
+  --run e1cc4640e91f871b99c8dd8e0cfe3f5f0223ae4d093a401b83877170f70ebc66 --result 120c9064abd11dd99a27905440e3c8900b194b703e258e912b1a852956294865
+# HOLD (2): the old station must not act on folio.
+```
+
+The replay requires Python 3.10+ and this checkout, not an SDK, guest, database
+artifact, host application, or network. Use the saved source, run and result
+pins from capture, not replacements computed from files under review.
+The native broker observed subscriber deliveries, not persisted app effects.
+
+## Check both apps after the owned backup
+
+A qualifying **qnx-shared/2** result can feed the [paired app readback](shared-app.md)
+without reconstructing an empty broker. Use the same source, broker run,
+result and owner-requested plan. The app approval pins the restored backup,
+the post-replay checkpoint, both original client IDs and the exact recorded
+delivery streams. It also requires independently approved local starting
+app snapshots and readback observers. No session is enrolled or replaced.
+
+~~~sh
+python3 examples/checkpoint/app-readbacks.py
+~~~
+
+This verifies the recorded QNX and host receipts offline. The empty checkpoint
+qualifies when both host outcomes are right. The pending checkpoint **holds
+before app preparation** because the station received folio first. The same
+qualifying empty checkpoint **holds at the app check** when an older SQLite
+schema silently commits just one of three pocket values. Git uses the intended
+local Git backend on both application arms. Add **--rerun** to perform fresh
+stock Git and SQLite work in temporary host directories using the same saved
+deliveries. This does not boot QNX, execute apps on QNX, run live MQTT clients,
+or claim that any application used the native guest's filesystem.
+
+A selected **--case healthy** or **--case legacy-audit** returns its own decision
+code (0 or 2); **--case pending-delivery** returns 2 without any app observations.
+The all-cases command exits 0 if all expected decisions reproduce. Replay
+needs only Python; rerun needs the same stock host tools described in the
+app guide. For your own receipts, run **shared-app-plan** and **check-shared-app**
+as in that guide, using the imported broker receipt. Do not provide the raw
+backup or transport it with the app readbacks. A source, checkpoint, app run
+or observer mismatch stops rather than silently accepting a different approval.
+
+## Bring your own isolated lab checkpoint
+
+1. Set up your approved [QNX source and destination lab](observed-publisher.md),
+   [verify the closed source export](shared-topic.md#run-your-own-release-check),
+   and save its source receipt separately. Use the approved Mosquitto 2.0.23
+   destination built for QNX 8 x86pc.
+2. On your own isolated lab broker, stop the compatible process normally and
+   save a standalone `mosquitto.db`, no larger than 16 KiB for this mode.
+   Save the digest separately at capture. Keep the database and its digest
+   private. Do not open the original with a broker; only work on copies.
+3. Review your independently declared [station](../examples/checkpoint/station.json),
+   [audit](../examples/checkpoint/audit.json) and
+   [checkpoint facts](../examples/checkpoint/pending.facts.json). These example
+   facts describe the result above; they are not defaults for another lab.
+   Bind to your exact gateway, release, base, tip, topic, IDs and broker hash.
+   Keep `resume-required`, no replacement ID, and no audit backlog.
+   Independently declare the exact pre-window station messages in order
+   (or `[]`). If you do not know the expected starting queue, do not pass
+   one off as empty. A bounded manual probe on a sacrificial copy can inform
+   your review, never silently rewrite the requirements. This mode supports
+   up to 16 deliveries on the named topic, including the pre-window queue.
+   Pre-window audit backlog, already in-flight retries on initial connect,
+   unknown identities, arbitrary database formats, and cross-version
+   checkpoint migration are outside this mode.
+
+```sh
+: "${SOURCE_SHA256:?Use your independently saved source pin}"
+: "${CHECKPOINT_SHA256:?Use the digest saved when you stopped your lab broker}"
+record=build/your-verified-source
+backup=build/private/your-stopped-lab.db
+trial=build/your-checkpoint-trial
+plan=session-journal
+python3 rollback.py shared-plan --record "$record" --receipt "$SOURCE_SHA256" \
+  --plan "$plan" --station your-station.json --audit your-audit.json \
+  --checkpoint "$backup" --checkpoint-pin "$CHECKPOINT_SHA256" \
+  --checkpoint-facts your-checkpoint-facts.json --out "$trial"
+
+# Review the preparation output and hold the approved run pin separately.
+: "${RUN_SHA256:?Use the reviewed run digest}"
+python3 rollback.py run-shared --record "$record" --receipt "$SOURCE_SHA256" \
+  --plan "$plan" --trial "$trial" --run "$RUN_SHA256" \
+  --guest build/destination-guest --checkpoint "$backup"
+
+# Keep source, run and result pins in your approved handoff.
+: "${RESULT_SHA256:?Use the saved result digest}"
+python3 rollback.py check-shared --record "$record" --receipt "$SOURCE_SHA256" \
+  --plan "$plan" --trial "$trial" --run "$RUN_SHA256" --result "$RESULT_SHA256"
+```
+
+**STOP (3)** if the checkpoint checksum, broker build, independently
+declared state, client session or recording cannot be verified. Do not
+change the digest or reuse an incomplete trial to get a result. An observed
+stale value in the independently declared queue is a completed, **HOLD (2)**
+outcome when it violates the station policy. A different plan never
+substitutes for the requested plan.
+
+The isolated guest verifies the supplied file digest, verifies the declared
+retained baseline and both initial queues on a sacrificial clone, and starts
+each plan again from identical original bytes. The host opens the original
+file read-only. It does not import the backup broker's original
+`mosquitto.conf`. The isolated destination uses the pinned lab listener,
+queue defaults and persistence settings. A matching broker binary alone
+does not establish matching deployment configuration. Offline replay
+checks the native digest, restart markers and
+both ordered delivery records against the saved pins. The transfer is omitted
+from the receipt: it does not contain the raw database. It does contain
+observed topic values and serial output; review before sharing. A digest does
+not identify the author, attest that a backup came from a particular device,
+certify that a recorder is trustworthy, or inspect unspecified client state.
+The trusted operator supplies stopped, compatible provenance. Passing this
+bounded rehearsal does not qualify a live system.

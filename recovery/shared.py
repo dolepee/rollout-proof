@@ -1,15 +1,20 @@
 """Compare two subscriber obligations for one retained setting in a disposable lab."""
 from types import SimpleNamespace
+import base64
 import json
 import os
 import re
 import secrets
+import stat
 
 from . import guest, imported, publisher, returning
 from .contract import OLD, digest, encoded, exact, need, parse, pin, read
 from .engine import save
 
 SCHEMA = "qnx-shared/1"
+EXTERNAL_SCHEMA = "qnx-shared/2"
+FACTS_SCHEMA = "qnx-shared-checkpoint/1"
+CHECKPOINT_LIMIT = 16 * 1024
 STATION = "qnx-shared-station/1"
 AUDIT = "qnx-shared-audit/1"
 PLANS = ("session-journal", "session-latest", "journal-new-station")
@@ -22,9 +27,46 @@ def canonical(obj):
     return encoded(obj) + b"\n"
 
 
+def read_checkpoint(path, expected):
+    need(path is not None and pin(expected), "supply a regular checkpoint and its separately approved SHA256")
+    # Do not follow a final symlink or block on a named pipe. Never open for write.
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as f:
+        need(stat.S_ISREG(os.fstat(f.fileno()).st_mode), "checkpoint must be a regular file")
+        raw = f.read(CHECKPOINT_LIMIT + 1)
+    need(0 < len(raw) <= CHECKPOINT_LIMIT, "checkpoint must be 1..16384 bytes in this lab mode")
+    need(digest(raw) == expected, "checkpoint does not match the separately approved SHA256")
+    return raw
+
+
+def approved_checkpoint(checkpoint, station, audit, desired, writes):
+    exact(checkpoint, "sha256 facts")
+    need(pin(checkpoint["sha256"]), "missing approved checkpoint SHA256")
+    facts = checkpoint["facts"]
+    exact(facts, "schema origin gateway release base tip topic broker_version broker_sha256 station_id audit_id station_pending audit_pending")
+    need(facts["schema"] == FACTS_SCHEMA and facts["origin"] == "operator-owned-stopped-qnx-lab",
+         "only an operator-owned, stopped QNX lab checkpoint is supported")
+    need(type(facts["base"]) is int and type(facts["tip"]) is int
+         and all(facts[k] == station[k] for k in SCOPE)
+         and facts["station_id"] == station["client_id"] and facts["audit_id"] == audit["client_id"],
+         "checkpoint facts must match the approved topic, revision window and both client IDs")
+    need(facts["broker_version"] == desired["destination"] == "2.0.23"
+         and facts["broker_sha256"] == desired["target"]["broker_sha256"],
+         "checkpoint must come from the exact approved Mosquitto 2.0.23 QNX lab build")
+    need(station["reconnect"] == "resume-required",
+         "external checkpoint requires both original identities; replacement is unsupported")
+    queued = facts["station_pending"]
+    need(type(queued) is list and len(queued) + len(writes) <= 16
+         and all(type(v) is str and v.isprintable() and 0 < len(v.encode("utf-8")) <= 512 for v in queued),
+         "declare the exact station queue, with at most 16 deliveries including the journal")
+    need(facts["audit_pending"] == [], "pre-window auditor messages are unsupported; declare an empty audit queue")
+    return [queued, []]
+
+
 def inputs(task, record):
-    exact(task, "schema nonce source plan station audit")
-    need(task["schema"] == SCHEMA and pin(task["nonce"]) and pin(task["source"])
+    external = type(task) is dict and task.get("schema") == EXTERNAL_SCHEMA
+    exact(task, "schema nonce source plan station audit" + (" checkpoint" if external else ""))
+    need(task["schema"] in (SCHEMA, EXTERNAL_SCHEMA) and pin(task["nonce"]) and pin(task["source"])
          and task["plan"] in PLANS, "invalid shared request")
     data, files = publisher.verify(record, task["source"], quiet=True)
     profile, _, _ = publisher.validate(data)
@@ -66,14 +108,23 @@ def inputs(task, record):
          "use alphanumeric IDs of 1..23 characters outside the lab's 10-hex namespace")
     need(len(set(cids)) == len(cids) and profile.get("client_id") not in cids,
          "publisher, station, audit and replacement identities must be distinct")
+    checkpoint = task.get("checkpoint")
+    initial = approved_checkpoint(checkpoint, station, audit, desired, writes) if external else None
     return SimpleNamespace(desired=desired, contract=contract, baseline=baseline, journal=journal,
-                           topic=topic, replace=replaced)
+                           topic=topic, replace=replaced, checkpoint=checkpoint, initial=initial)
 
 
 def prepare(args):
     task = dict(schema=SCHEMA, nonce=secrets.token_hex(32), source=args.receipt, plan=args.plan,
                 station=parse(read(args.station, 16384)), audit=parse(read(args.audit, 16384)))
+    chosen = (args.checkpoint, args.checkpoint_pin, args.checkpoint_facts)
+    if any(x is not None for x in chosen):
+        need(all(x is not None for x in chosen), "supply all three checkpoint approval arguments or none")
+        task.update(schema=EXTERNAL_SCHEMA, checkpoint={
+            "sha256": args.checkpoint_pin, "facts": parse(read(args.checkpoint_facts, 16384))})
     source = inputs(task, args.record)
+    if source.checkpoint is not None:
+        read_checkpoint(args.checkpoint, source.checkpoint["sha256"])
     raw = canonical(task)
     need(not args.out.resolve().is_relative_to(args.record.resolve()), "keep trial outside source evidence")
     args.out.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -134,7 +185,43 @@ def observed_row(policy, audit, source, retained, settings, history, resumed, au
                 audit_resumed=audit_resumed, errors=errors)
 
 
-def matrix(q, task, run, source):
+def stage_checkpoint(q, raw, expected):
+    if q.live:
+        need(raw is not None and digest(raw) == expected, "changed checkpoint before guest transfer")
+        # This is a data transfer, not a guest observation. Omit its echo bytes
+        # from the receipt so the stopped database is never distributed in a
+        # recording. The next ordinary command checks the native file's digest.
+        start = q.offset
+        try:
+            transport = base64.b64encode(raw).decode("ascii")
+            for i in range(0, len(transport), 192):
+                q.command("printf '%s' '" + transport[i:i + 192] + "' | base64 -d "
+                          + (">" if i == 0 else ">>") + "v1.bak")
+        finally:
+            del q.records[start:]
+            q.offset = start
+    need(q.checkpoint("v1.bak") == expected, "staged native checkpoint does not match its approved SHA256")
+    return expected
+
+
+def probe_checkpoint(q, source, clients):
+    expected = {topic: source.baseline.get(topic) for topic in source.desired["required"]}
+    need(q.observations({"witness": source.topic, "required": expected}) == expected,
+         "checkpoint retained baseline differs from the verified source")
+    observed = []
+    for client, declared in zip(clients, source.initial):
+        hello = returning.connect(client)
+        reply = returning.exchange(q, hello)
+        need(reply.startswith(returning.RESUMED), "required durable client is absent on the imported checkpoint")
+        frames = returning.decode(reply[4:], source.topic, 0x32)
+        values = returning.values(source.topic, frames)
+        need(values == declared, "checkpoint queue differs from the independently declared starting queue")
+        returning.settle(q, hello, frames, 0x32)
+        observed.append(values)
+    return observed
+
+
+def matrix(q, task, run, source, raw_checkpoint=None):
     q.socket, q.target = True, source.desired["target"]
     q.setup(run)
     q.withdrawn = True
@@ -157,19 +244,28 @@ def matrix(q, task, run, source):
         need(actual.pop(marker) == run, "replay closure missing on broker restart")
         return actual
 
-    with q.broker(OLD):
-        for k, v in source.baseline.items():
-            q.put(k, v)
-        for client in clients:
-            returning.enroll(q, client, source.baseline)
-    q.command("mv state.db v1.bak")
-    backup = q.checkpoint("v1.bak")
+    if source.checkpoint is None:
+        with q.broker(OLD):
+            for k, v in source.baseline.items():
+                q.put(k, v)
+            for client in clients:
+                returning.enroll(q, client, source.baseline)
+        q.command("mv state.db v1.bak")
+        backup = q.checkpoint("v1.bak")
+    else:
+        backup = stage_checkpoint(q, raw_checkpoint, source.checkpoint["sha256"])
     restore("v1.bak", backup)
     with q.broker(OLD):
-        queues = [returning.probe(q, client, source.baseline, source.desired["required"])
-                  for client in clients]
+        if source.checkpoint is None:
+            queues = [returning.probe(q, client, source.baseline, source.desired["required"])
+                      for client in clients]
+        else:
+            queues = probe_checkpoint(q, source, clients)
     q.command("mv state.db probed.db")
-    need(queues == [[], []], "both backed up sessions must initially be empty")
+    if source.checkpoint is None:
+        need(queues == [[], []], "both backed up sessions must initially be empty")
+    else:
+        need(q.checkpoint("v1.bak") == backup, "initial queue probe changed the supplied checkpoint")
 
     choices = returning.strategies(clients[0], source.journal)
     rows = {}
@@ -192,9 +288,9 @@ def matrix(q, task, run, source):
                     messages = fresh_station(q, station["replacement_id"], topic)
                     resumed = False
                 else:
-                    resumed, messages = returning.observe(q, clients[0], choices[plan])
+                    resumed, messages = returning.observe(q, clients[0], choices[plan], queues[0])
                     need(resumed, "required original station session not witnessed")
-                present, history = returning.observe(q, clients[1], choices[plan])
+                present, history = returning.observe(q, clients[1], choices[plan], queues[1])
                 row = observed_row(station, audit, source, view, messages, history, resumed, present)
                 need(retained() == view, "retained state changed while observing clients")
             # Use the stopped state after all observations in this arm. Witness
@@ -231,6 +327,8 @@ def report(args, task, source, facts, *, fresh_capture=False):
         source=task["source"], contract=source.contract, run=args.run, result=args.result,
         journal_sha256=source.desired["journal_sha256"], topic=source.topic,
         station=task["station"], audit=task["audit"], **facts, deployment=False)
+    if source.checkpoint is not None:
+        summary["checkpoint"] = source.checkpoint
     if args.json:
         print(json.dumps(summary, sort_keys=True))
         return status
@@ -239,9 +337,13 @@ def report(args, task, source, facts, *, fresh_capture=False):
     print("Subscriber deliveries only, not application effects.")
     print(source.topic, "| station:", task["station"]["client_id"], "| audit:", task["audit"]["client_id"])
     print("Backup SHA256:", facts["backup_sha256"])
+    if source.checkpoint is not None:
+        print("Operator-owned stopped QNX lab backup. Original sessions required; replacement not tested.")
+        print("Pre-window station queue:", json.dumps(facts["initial_queues"]["station"]))
     for name in PLANS:
         if name not in rows:
-            print(" ", name, "| not tested: replacement not authorized")
+            reason = "original identities required for an imported checkpoint" if source.checkpoint is not None else "replacement not authorized"
+            print(" ", name, "| not tested:", reason)
             continue
         row = rows[name]
         print(" ", name, "|", "HOLD" if row["errors"] else "met both obligations",
@@ -263,30 +365,42 @@ def report(args, task, source, facts, *, fresh_capture=False):
     return status
 
 
-def verify(args, *, fresh_capture=False):
+def evidence(args):
     task, source = request(args, closed=True)
     raw = read(args.trial/"result.json", RECORD_LIMIT)
     need(pin(args.result) and digest(raw) == args.result, "different shared result")
     result = parse(raw)
     exact(result, "schema run serial")
-    need(result["schema"] == SCHEMA and result["run"] == args.run
+    need(result["schema"] == task["schema"] and result["run"] == args.run
          and type(result["serial"]) is list and len(result["serial"]) <= 4096
          and canonical(result) == raw, "noncanonical, missing or mixed shared result")
     facts = matrix(guest.Capture(result["serial"]), task, args.run, source)
-    return report(args, task, source, facts, fresh_capture=fresh_capture)
+    return task, source, facts
+
+
+def verify(args, *, fresh_capture=False):
+    return report(args, *evidence(args), fresh_capture=fresh_capture)
 
 
 def capture(args):
     task, source = request(args)
     profile = source.desired["target"]
+    if source.checkpoint is None:
+        need(args.checkpoint is None, "a synthetic approval cannot use an external checkpoint")
+        checkpoint = None
+    else:
+        checkpoint = read_checkpoint(args.checkpoint, source.checkpoint["sha256"])
     imported.check_guest(args.guest, profile)
     # Once capture starts, a failure cannot silently reuse the approval dir.
     with (args.trial/"result.json").open("xb") as sink:
         with guest.boot_guest(args.guest) as q:
-            facts = matrix(q, task, args.run, source)
+            facts = matrix(q, task, args.run, source, checkpoint)
+        if checkpoint is not None:
+            need(read_checkpoint(args.checkpoint, source.checkpoint["sha256"]) == checkpoint,
+                 "operator checkpoint changed during capture")
         imported.check_guest(args.guest, profile)
         need(request(args, closed=True)[0] == task, "source or request changed during capture")
-        result = dict(schema=SCHEMA, run=args.run, serial=q.records)
+        result = dict(schema=task["schema"], run=args.run, serial=q.records)
         need(matrix(guest.Capture(result["serial"]), task, args.run, source) == facts,
              "native and recorded shared outcomes differ")
         raw = canonical(result)

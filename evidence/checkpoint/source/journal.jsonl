@@ -1,0 +1,5 @@
+{"gateway":"Book3","op":"put","puback_hex":"40020001","publish_hex":"3316000c6c6962726172792f7261636b0001706f636b6574","release":"springrep","seq":1336}
+{"gateway":"Book3","op":"delete","puback_hex":"40020002","publish_hex":"3311000d6c6962726172792f70726f6d6f0002","release":"springrep","seq":1337}
+{"gateway":"Book3","op":"put","puback_hex":"40020003","publish_hex":"3316000c6c6962726172792f7261636b0003706f636b6574","release":"springrep","seq":1338}
+{"gateway":"Book3","op":"put","puback_hex":"40020004","publish_hex":"3316000c6c6962726172792f7261636b0004706f636b6574","release":"springrep","seq":1339}
+{"gateway":"Book3","op":"put","puback_hex":"40020005","publish_hex":"3318000f6c6962726172792f65646974696f6e00054e6f2e2033","release":"springrep","seq":1340}
