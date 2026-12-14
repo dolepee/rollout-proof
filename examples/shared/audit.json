@@ -1,0 +1,13 @@
+{
+  "gateway": "terminal-receipts",
+  "release": "guest-r12",
+  "base": 704,
+  "tip": 708,
+  "topic": "station/label/device",
+  "schema": "qnx-shared-audit/1",
+  "client_id": "RouteLog",
+  "history": [
+    "head-B",
+    "head-C"
+  ]
+}

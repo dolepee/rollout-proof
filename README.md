@@ -31,6 +31,8 @@ Expect **HOLD, exit 2**. This operator says the printer route is a replaceable s
 
 **Can the workers hand over one role?** Both counters finish with the right setting, but if B reconnects first, both briefly advertise Express. [Check both orders from the same QNX checkpoint](docs/handoff.md) against an operator rule allowing at most one active worker. The application files are observed on the host after each saved update, not continuously.
 
+**Does the same topic also feed an audit log?** A plan that protects a returning station can still lose the auditor’s transition history. [Check both obligations on one backup](docs/shared-topic.md) before qualifying a plan. Replacing the station is a separate option only if the old session can stay disconnected.
+
 ## Check retained settings for new subscribers
 
 A standard Eclipse Paho client sent four retained writes to Mosquitto **2.1.4** on QNX 8. Among them was a deletion. When a second QNX guest running **2.0.23** restored the baseline and replayed only positive writes, the retired banner came back. Replaying the complete acknowledged journal met all four requirements after restart.
