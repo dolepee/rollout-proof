@@ -9,7 +9,7 @@ from pathlib import Path
 
 from recovery.contract import PLANS, need, parse, policy, read
 from recovery import effect, gate, guided, handoff, hostapp, imported, inspection, publisher, readback, shared, shared_app
-from recovery.engine import capture, verify
+from recovery.engine import PUBLISHER_MAX as PUBLISHER_MAX_TIMEOUT, capture, verify
 
 ROOT = Path(__file__).resolve().parent
 DESK_SOURCE = "208bf8208740a7bf7608de09be020b7f99d713b0d2fa52dbc26189a999b5704c"
@@ -43,7 +43,7 @@ def explicitly_requests_json(argv):
     for word in argv:
         if word == "--":
             return False
-        if word == "--json" or word.startswith("--json="):
+        if word.split("=", 1)[0] in ("--json", "--timing-json"):
             return True
     return False
 
@@ -54,6 +54,8 @@ def usage_hint(message):
         return "--app-timeout-seconds is only for an approved execution; omit it with --prepare."
     if message.startswith("argument --app-timeout-seconds:"):
         return f"--app-timeout-seconds needs a whole number from 1 to {hostapp.MAX_TIMEOUT}."
+    if message.startswith("argument --publisher-timeout-seconds:"):
+        return f"--publisher-timeout-seconds needs a whole number from 1 to {PUBLISHER_MAX_TIMEOUT}."
     if message.startswith("the following arguments are required:"):
         reason = "missing required command or options"
     elif "invalid choice" in message:
@@ -79,6 +81,19 @@ def app_timeout(value):
     if value.isascii() and value.isdecimal() and len(value) <= 2 and 1 <= int(value) <= hostapp.MAX_TIMEOUT:
         return int(value)
     raise argparse.ArgumentTypeError("outside the local app timeout range")
+
+
+def publisher_timeout(value):
+    if value.isascii() and value.isdecimal() and len(value) <= 2 and 1 <= int(value) <= PUBLISHER_MAX_TIMEOUT:
+        return int(value)
+    raise argparse.ArgumentTypeError("outside the launched publisher timeout range")
+
+
+def evidence_json_options(parser):
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="emit the original machine-readable result")
+    output.add_argument("--timing-json", action="store_true",
+                        help="emit JSON with the origin and scope of guest timing")
 
 
 def arguments(argv):
@@ -114,12 +129,14 @@ def arguments(argv):
             cmd.add_argument("--requirements", type=Path, required=True, help="independent operator policy")
             cmd.add_argument("--returning", type=Path, help="independent durable settings subscriber policy")
             cmd.add_argument("--app", type=Path, required=True, help="trusted standalone Python publisher to execute")
+            cmd.add_argument("--publisher-timeout-seconds", type=publisher_timeout,
+                             help=f"launched publisher connection and shutdown waits, 1..{PUBLISHER_MAX_TIMEOUT}s")
             cmd.add_argument("--out", type=Path, required=True, help="a new private gate directory")
             cmd.add_argument("--lock", help="independently approved repeat lock, otherwise prompt twice")
         else:
             cmd.add_argument("--record", type=Path, required=True)
             cmd.add_argument("--receipt", required=True, help="independently saved gate receipt SHA256")
-            cmd.add_argument("--json", action="store_true")
+            evidence_json_options(cmd)
     for mode, text in (("app-plan", "pin an external readback to a witnessed returning-client gate"),
                        ("check-app", "verify the operator record and QNX deliveries, without running the app")):
         cmd = sub.add_parser(mode, help=text, allow_abbrev=False)
@@ -252,7 +269,7 @@ def arguments(argv):
     ):
         cmd = sub.add_parser(name, help=help_text)
         cmd.add_argument("--plan", choices=("auto",) + PLANS, default="auto")
-        cmd.add_argument("--json", action="store_true", help="emit one machine-readable result")
+        evidence_json_options(cmd)
         if name == "example":
             cmd.add_argument("fixture", choices=tuple(EXAMPLES), nargs="?", default="line")
             continue
@@ -279,10 +296,19 @@ def report(args, contract, rows, selected):
                   required_revision=contract["tip"], requested=args.plan, qualified=selected,
                   observations=rows, input_kind="imported" if external else "fixture",
                   recorded_example=args.mode == "example", deployment=False, guest_exchange_seconds=2)
+    fresh = args.mode in ("rehearse", "gate")
     if args.json:
+        if getattr(args, "timing_json", False):
+            result["guest_timing"] = dict(
+                schema="qnx-guest-timing/1",
+                source="current-guest-run" if fresh else "recorded-guest-run",
+                guest_started_this_invocation=fresh,
+                scope="retained-absence-probe",
+                configured_window_seconds=result["guest_exchange_seconds"],
+            )
         print(json.dumps(result, sort_keys=True))
         return status
-    print("FRESH QNX REHEARSAL + READBACK" if args.mode in ("rehearse", "gate") else
+    print("FRESH QNX REHEARSAL + READBACK" if fresh else
           "RECORDED QNX REHEARSAL | recomputed offline")
     print("%s / %s | revision %d | destination %s only" %
           (contract["gateway"], contract["release"], contract["tip"], contract["destination"]))
@@ -313,7 +339,7 @@ def report(args, contract, rows, selected):
                    deliveries, details or "requirements met"))
         else:
             print("  %-18s %d/%d  %s" % (name, row["met"], row["total"], details or "requirements met"))
-    window = ("this guest run" if args.mode in ("rehearse", "gate") else
+    window = ("this guest run" if fresh else
               "the recorded guest run (no guest started for this check)")
     print("Retained absence: acknowledged subscription plus a retained control in a 2s exchange from "
           + window + ".")
@@ -339,6 +365,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     try:
         args = arguments(argv)
+        if getattr(args, "timing_json", False):
+            args.json = True
         if args.mode == "rehearse-shared-app" and args.prepare and args.app_timeout_seconds is not None:
             raise UsageError("--app-timeout-seconds: execution only")
     except UsageError as exc:

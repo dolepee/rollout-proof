@@ -4,11 +4,12 @@ import secrets
 import select
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from .contract import (NEW, OLD, PLANS, choose, digest, encoded, exact, inputs, judge,
                        need, parse, pin, read, require_evidence_entries)
-from .diagnostics import capture_interruptions
+from .diagnostics import Interrupted, capture_interruptions
 from .guest import Capture, boot_guest
 
 FIXED = ("request.json", "writer.json", "journal.jsonl", "serial.jsonl")
@@ -25,9 +26,51 @@ def describe(request, backup):
     return digest(encoded({"request": request, "backup": backup}))
 
 
-def publisher_message(process, size):
-    need(select.select([process.stdout], [], [], 8)[0], "publisher acknowledgement timed out")
-    return process.stdout.readline(size)
+PUBLISHER_DEFAULT = 8
+PUBLISHER_MAX = 30
+
+
+def publisher_limit(override, default=PUBLISHER_DEFAULT):
+    if override is None:
+        return default
+    need(type(override) is int and 1 <= override <= PUBLISHER_MAX,
+         f"publisher process timeout must be a whole number from 1 to {PUBLISHER_MAX} seconds")
+    return override
+
+
+def publisher_message(process, size, *, stage, limit=PUBLISHER_DEFAULT):
+    # The stock child pipe is unbuffered. Bound the complete line, not only
+    # the first readable byte; do not read into the next handshake message.
+    end = time.monotonic() + limit
+    raw = bytearray()
+    while len(raw) < size:
+        remaining = end - time.monotonic()
+        if remaining <= 0 or not select.select([process.stdout], [], [], remaining)[0]:
+            label = {"publisher-launch": "startup", "publisher-intent": "next intent",
+                     "publisher-ack": "journal acknowledgement"}[stage]
+            raise Interrupted(f"fixture publisher {label} timed out after {limit} seconds; use a fresh capture",
+                              "fixture-publisher", stage, "timeout", limit)
+        byte = process.stdout.read(1)
+        if not byte:
+            raise Interrupted("fixture publisher closed its response before the required record; use a fresh capture",
+                              "fixture-publisher", stage, "output-ended")
+        raw.extend(byte)
+        if byte == b"\n":
+            return bytes(raw)
+    raise Interrupted("fixture publisher response exceeded its allowed record size; use a fresh capture",
+                      "fixture-publisher", stage, "output-limit")
+
+
+def publisher_exit(process, limit, role):
+    try:
+        status = process.wait(timeout=limit)
+    except subprocess.TimeoutExpired:
+        phase = "after disconnect" if role == "trusted-publisher" else "after its input closed"
+        raise Interrupted(f"publisher did not exit within {limit} seconds {phase}; use a fresh capture",
+                          role, "publisher-exit", "timeout", limit) from None
+    if status != 0:
+        raise Interrupted("publisher exited unsuccessfully; check the approved local publisher",
+                          role, "publisher-exit", "nonzero-exit")
 
 
 def application_writes(target, directory, w, anchor):
@@ -38,12 +81,16 @@ def application_writes(target, directory, w, anchor):
     previous = anchor
     process = None
     if target.live:
-        process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, env={}, bufsize=0)
+        try:
+            process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, env={}, bufsize=0)
+        except OSError:
+            raise Interrupted("could not start the fixed fixture publisher; check local Python and use a fresh capture",
+                              "fixture-publisher", "publisher-launch", "could-not-start") from None
     try:
-        for event in w["changes"]:
+        for index, event in enumerate(w["changes"]):
             if process:
-                intent = publisher_message(process, 2048)
+                intent = publisher_message(process, 2048, stage="publisher-intent" if index else "publisher-launch")
                 need(intent == encoded(event) + b"\n", "independent publisher intent differs")
                 event = parse(intent)
             packet = target.put(event["topic"], event["value"])
@@ -53,18 +100,25 @@ def application_writes(target, directory, w, anchor):
                 process.stdin.flush()
             previous = digest(encoded({"event": event, "exchange": packet, "previous": previous}))
             if process:
-                need(publisher_message(process, 80) == (previous + "\n").encode(),
+                need(publisher_message(process, 80, stage="publisher-ack") == (previous + "\n").encode(),
                      "publisher did not durably record this PUBACK")
         if process:
             process.stdin.close()
-            need(process.wait(timeout=8) == 0 and not process.stdout.read(1), "journal not sealed")
+            publisher_exit(process, PUBLISHER_DEFAULT, "fixture-publisher")
+            need(not process.stdout.read(1), "journal not sealed")
     finally:
         if process:
-            if process.poll() is None:
-                process.terminate()
-                process.wait(timeout=5)
-            process.stdout.close()
-            process.stdin.close()
+            try:
+                if process.poll() is None:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait()
+            finally:
+                process.stdout.close()
+                process.stdin.close()
     return exchanges, previous
 
 

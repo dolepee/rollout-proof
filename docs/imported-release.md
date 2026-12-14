@@ -86,4 +86,21 @@ python3 rollback.py verify \
 * **2, HOLD:** measured state contradicts the requested plan or none qualifies. Do not silently substitute a suggested alternative.
 * **3, STOP:** evidence is missing, contradictory or unsupported. Obtain a valid run before deciding.
 
+### Read guest timing in JSON
+
+```sh
+python3 rollback.py example packing --plan backup-positive --timing-json
+```
+
+Use `--timing-json` instead of `--json` on `example`, `verify`, `check-gate`
+or `rehearse`. A measured decision still has the same status and existing
+fields. The opt-in `guest_timing` object (schema `qnx-guest-timing/1`) identifies
+`recorded-guest-run` or `current-guest-run` as its source and states whether
+this invocation started a guest. The two seconds is the configured window
+for the retained-absence probe, not a measured runtime, a fresh boot for an
+offline check, or proof of permanent absence. An imported journal adds no
+claim about the original source environment's timing. STOP has no timing
+object because no complete observation was verified. Plain `--json` is
+unchanged.
+
 The operator must trust the input issuer and maintain an independent high water mark and pins. A matched PUBACK demonstrates protocol acknowledgement within the export; it is not a signed proof that a writer was authentic, nothing was omitted, or the source persisted every operation. The host and its test image are trusted. The archive detects substitutions against retained pins; it cannot tell that the operator has selected an obsolete but internally consistent release. No production connection, uptime, round-trip latency, session recovery, queued message or general losslessness claim follows. The example uses old broker versions solely as isolated historical fixtures.

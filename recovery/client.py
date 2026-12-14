@@ -10,6 +10,8 @@ import os
 import socket
 
 from .contract import digest, encoded, need, parse
+from .diagnostics import Interrupted
+from .engine import publisher_limit
 from .guest import field, packet
 from .imported import outgoing
 
@@ -36,7 +38,7 @@ def receive(sock):
 
 
 @contextlib.contextmanager
-def client_session(path, launch=None):
+def client_session(path, launch=None, connect_timeout=None):
     need(hasattr(socket, "AF_UNIX"), "use a Unix host with local socket support")
     need(len(os.fsencode(path)) < 100, "use a shorter relative output directory for the local socket")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
@@ -46,15 +48,20 @@ def client_session(path, launch=None):
             if launch is None:
                 print("READY for one local publisher:", path, flush=True)
             with (launch(path) if launch else contextlib.nullcontext()) as app:
-                server.settimeout(0.5 if app else 120)
-                for _ in range(40 if app else 1):
+                role = "trusted-publisher" if app else "manual-publisher"
+                wait = publisher_limit(connect_timeout, 20) if app else 120
+                server.settimeout(0.5 if app else wait)
+                for _ in range(2*wait if app else 1):
                     try:
                         conn, _ = server.accept()
                         break
                     except TimeoutError:
-                        need(not app or app.poll() is None, "publisher exited before connecting")
+                        if app and app.poll() is not None:
+                            raise Interrupted("trusted publisher exited before connecting to the local capture socket",
+                                              role, "publisher-launch", "exited-before-connecting") from None
                 else:
-                    raise ValueError("no publisher connected within %d seconds" % (20 if app else 120))
+                    raise Interrupted(f"no publisher connected within {wait} seconds; check its local startup",
+                                      role, "publisher-launch", "timeout", wait)
                 with conn:
                     conn.settimeout(20)
                     yield conn
@@ -62,13 +69,13 @@ def client_session(path, launch=None):
             path.unlink(missing_ok=True)
 
 
-def capture(q, app, desired, origin, anchor, archived, launch=None):
+def capture(q, app, desired, origin, anchor, archived, launch=None, connect_timeout=None):
     """Verify the serial exchange against the client's frames, live or offline."""
     path = origin / "journal.jsonl"
     rows = [] if q.live else archived.splitlines(keepends=True)
     pos, tail = 0, anchor
     packets, events = [], []
-    context = client_session(origin.parent / "publisher.sock", launch) if q.live else contextlib.nullcontext()
+    context = client_session(origin.parent / "publisher.sock", launch, connect_timeout) if q.live else contextlib.nullcontext()
     with context as conn, (path.open("xb") if q.live else contextlib.nullcontext()) as ledger:
         def inbound():
             if q.live:

@@ -154,7 +154,7 @@ static bool add_constraint(struct manifest *manifest, const char *key, const cha
     return true;
 }
 
-static bool parse_directive(struct manifest *manifest, const char *path, char *line)
+static bool parse_directive(struct manifest *manifest, const char *path, char *line, bool *adapter_unusable)
 {
     const char *space = " \t\r\n";
     char *context;
@@ -183,7 +183,11 @@ static bool parse_directive(struct manifest *manifest, const char *path, char *l
         return true;
     }
     if (strcmp(key, "adapter") == 0) {
-        return !detail && !manifest->adapter[0] && resolve_adapter(manifest->adapter, path, value);
+        if (detail || manifest->adapter[0]) {
+            return false;
+        }
+        *adapter_unusable = !resolve_adapter(manifest->adapter, path, value);
+        return !*adapter_unusable;
     }
     if (strcmp(key, "prune") == 0 && !detail && !manifest->prune_prefixes &&
         strcmp(value, "deterministic-prefixes") == 0) {
@@ -252,14 +256,14 @@ static bool read_manifest(struct manifest *manifest, const char *filename)
     }
     char line[PATH_MAX];
     unsigned row = 0;
-    bool valid = true;
+    bool valid = true, adapter_unusable = false;
     while (fgets(line, sizeof(line), file)) {
         ++row;
         if (!strchr(line, '\n') && !feof(file)) {
             valid = false;
             break;
         }
-        if (!parse_directive(manifest, path, line)) {
+        if (!parse_directive(manifest, path, line, &adapter_unusable)) {
             valid = false;
             break;
         }
@@ -267,7 +271,10 @@ static bool read_manifest(struct manifest *manifest, const char *filename)
     valid = valid && !ferror(file) && manifest->name[0] && manifest->adapter[0] &&
         manifest->component_count >= 2 && manifest->required_count > 0 && validate_model(manifest);
     fclose(file);
-    if (!valid) {
+    if (adapter_unusable) {
+        fprintf(stderr, "Adapter unavailable at manifest line %u: relative paths start in the manifest directory. "
+                        "Check that the target exists and is executable.\n", row);
+    } else if (!valid) {
         fprintf(stderr, "%s:%u: invalid workload manifest or conflicting constraints\n", filename, row);
     }
     if (!manifest->budget) {

@@ -10,7 +10,8 @@ from types import SimpleNamespace
 
 from . import imported, publisher, returning
 from .contract import digest, encoded, exact, need, parse, pin, read, require_evidence_entries
-from .engine import identity, save
+from .diagnostics import Interrupted
+from .engine import identity, publisher_exit, publisher_limit, save
 from .guest import check_host
 
 PLANS = ("backup", "empty-changes", "backup-positive", "backup-journal") + returning.PLANS
@@ -41,7 +42,7 @@ def approved(lock, index, value, prompt):
 
 
 @contextmanager
-def start(app, wheel, path):
+def start(app, wheel, path, timeout=None):
     # Execute exactly the reviewed script bytes, not a command from a config file.
     # Use an empty working directory and a pinned, private copy of the Paho wheel.
     # The application is trusted host code, not sandboxed by this launcher.
@@ -51,15 +52,18 @@ def start(app, wheel, path):
         save(lib, wheel)
         script.write(app)
         script.seek(0)
-        with subprocess.Popen([sys.executable, "-BS", "-", str(path.resolve())], cwd=tmp,
-                              env={"PYTHONPATH": str(lib), "PYTHONIOENCODING": "utf-8"},
-                              stdin=script, stdout=subprocess.DEVNULL) as child:
+        limit = publisher_limit(timeout, 5)
+        try:
+            process = subprocess.Popen([sys.executable, "-BS", "-", str(path.resolve())], cwd=tmp,
+                                       env={"PYTHONPATH": str(lib), "PYTHONIOENCODING": "utf-8"},
+                                       stdin=script, stdout=subprocess.DEVNULL)
+        except OSError:
+            raise Interrupted("could not start the approved trusted local publisher; check Python and use fresh outputs",
+                              "trusted-publisher", "publisher-launch", "could-not-start") from None
+        with process as child:
             try:
                 yield child
-                try:
-                    need(child.wait(timeout=5) == 0, "publisher exited unsuccessfully after disconnect")
-                except subprocess.TimeoutExpired:
-                    raise ValueError("publisher did not exit after disconnect") from None
+                publisher_exit(child, limit, "trusted-publisher")
             finally:
                 if child.poll() is None:
                     child.kill()
@@ -69,9 +73,11 @@ def start(app, wheel, path):
 def run(args):
     need(args.plan in PLANS, "choose an explicit recovery plan")
     lab = args.lab
+    timeout = getattr(args, "publisher_timeout_seconds", None)
+    publisher_limit(timeout)
     source = SimpleNamespace(mode="observe", publisher=args.publisher, requirements=args.requirements,
                              target=lab/"current/receipt.target.json", guest=lab/"source-guest",
-                             out=args.out/"export")
+                             out=args.out/"export", publisher_timeout_seconds=timeout)
     destination = lab/"destination-guest"
     need(not args.out.exists() and not args.out.is_symlink(), "choose a new private output directory")
     socket_path = (source.out/"publisher.sock").resolve()
@@ -123,7 +129,7 @@ def run(args):
     approved(args.lock, 0, launch, "START")
     args.out.mkdir(mode=0o700, parents=True, exist_ok=False)
     print("1/2 Observing publisher and checking source after restart...", flush=True)
-    source_receipt, files = publisher.capture(source, launch=lambda path: start(app, wheel, path))
+    source_receipt, files = publisher.capture(source, launch=lambda path: start(app, wheel, path, timeout))
     contract = digest(files["contract.json"])
     desired = imported.contract(files["contract.json"], contract)
     _, events = imported.imported(desired, files["baseline.json"], files["journal.jsonl"])
