@@ -191,3 +191,7 @@ class Unattended(unittest.TestCase):
             result = self.verify(a,digest(raw),out["receipts"]["audit"])
             self.assertEqual(result[0],3,result)
             self.assertIsNone(result[1]["qualified"])
+
+
+if __name__ == "__main__":
+    unittest.main()
