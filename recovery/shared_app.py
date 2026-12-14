@@ -81,7 +81,26 @@ def pinned(path, expected):
     return obj
 
 
-def report(args, broker, status, errors, observed=None):
+def short_value(value):
+    # Escape before clipping so payload text cannot write terminal controls.
+    rendered = json.dumps(value, ensure_ascii=True)
+    return rendered if len(rendered) <= 96 else rendered[:76] + "... #" + digest(encoded(value))[:12]
+
+
+def difference(role, actual, expected):
+    if role == "station":
+        return "saved %s, expected %s" % (short_value(actual), short_value(expected))
+    first = next((i for i, (a, b) in enumerate(zip(actual, expected)) if a != b),
+                 min(len(actual), len(expected)))
+    detail = ["saved %d entries, expected %d" % (len(actual), len(expected))]
+    if actual != expected:
+        ours = short_value(actual[first]) if first < len(actual) else "<missing>"
+        wanted = short_value(expected[first]) if first < len(expected) else "<no entry>"
+        detail.append("entry %d: saved %s, expected %s" % (first + 1, ours, wanted))
+    return "; ".join(detail)
+
+
+def report(args, broker, status, errors, observed=None, policy=None):
     result = dict(status=status, qualified=broker["plan"] if status == 0 else None, broker=broker,
                   errors=errors, app_run=getattr(args, "app_run", None), deployment=False)
     if observed is not None:
@@ -97,7 +116,20 @@ def report(args, broker, status, errors, observed=None):
                   "| post-replay checkpoint SHA256:", broker["checkpoint"])
         print("QUALIFIED IN REHEARSAL (exit 0)" if status == 0 else "HOLD (exit 2)")
         for role, reason in errors.items():
-            print(role + ":", reason)
+            if observed is None or not policy or role not in ROLES:
+                print(role + ":", reason)
+                continue
+            first = reason[0]
+            samples = observed[role]
+            target = (policy["station"]["expected"] if role == "station" else
+                      policy["audit"]["before"] + broker["audit_history"][:first])
+            print("%s first mismatch at commit %d: %s" %
+                  (role, first, difference(role, samples[first]["value"], target)))
+            final = (policy["station"]["expected"] if role == "station" else
+                     policy["audit"]["before"] + broker["audit_history"])
+            reopened = samples[-1]["value"]
+            print("%s after reopening%s: %s" % (role, " (now matches)" if reopened == final else "",
+                                                  difference(role, reopened, final)))
         print("This is not native application execution, attribution or deployment authorization.")
     return status
 
@@ -106,7 +138,8 @@ def prepare(args):
     broker, blocked = context(args)
     if blocked:
         return report(args, broker, 2, {"broker": "requested broker plan held; no application request produced"})
-    policy = parse(read(args.policy, 65536))
+    from .readback import prepare_policy
+    policy = prepare_policy(args)
     task = dict(schema=SCHEMA, nonce=secrets.token_hex(32), broker=broker, policy=policy)
     scope(task)
     raw = shared.canonical(task)
@@ -170,4 +203,4 @@ def verify(args):
         readbacks[role], fail = assess(task, args.app_run, role, obs)
         if fail:
             errors[role] = fail
-    return report(args, broker, 2 if errors else 0, errors, readbacks)
+    return report(args, broker, 2 if errors else 0, errors, readbacks, task["policy"])

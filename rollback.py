@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from recovery.contract import PLANS, need, parse, policy, read
-from recovery import effect, gate, handoff, imported, publisher, shared, shared_app
+from recovery import effect, gate, handoff, imported, publisher, readback, shared, shared_app
 from recovery.engine import capture, verify
 
 ROOT = Path(__file__).resolve().parent
@@ -122,6 +122,7 @@ def arguments():
             else:
                 cmd.add_argument("--result", required=True, help="independently saved result SHA256")
     for mode, message in (("shared-app-plan", "pin app-owner readbacks for one shared-topic broker decision"),
+                          ("capture-shared-app", "read closed app snapshots with bounded built-in adapters"),
                           ("check-shared-app", "check two app-owner readbacks without executing callbacks")):
         cmd = sub.add_parser(mode, help=message, allow_abbrev=False)
         for name in ("record", "trial"):
@@ -131,8 +132,17 @@ def arguments():
             cmd.add_argument("--" + name, required=True)
         cmd.add_argument("--json", action="store_true")
         if mode == "shared-app-plan":
-            for name in ("policy", "out"):
+            group = cmd.add_mutually_exclusive_group(required=True)
+            group.add_argument("--policy", type=Path, help="independently supplied observer policy")
+            group.add_argument("--readback-profile", type=Path, help="bounded stock reader and expected state")
+            cmd.add_argument("--out", type=Path, required=True)
+        elif mode == "capture-shared-app":
+            for name in ("app-request", "readback-profile", "out"):
                 cmd.add_argument("--" + name, type=Path, required=True)
+            cmd.add_argument("--app-run", required=True)
+        if mode in ("shared-app-plan", "capture-shared-app"):
+            cmd.add_argument("--station-state", type=Path, required=mode == "capture-shared-app")
+            cmd.add_argument("--audit-state", type=Path, required=mode == "capture-shared-app")
         else:
             for name in ("app_request", "station", "audit"):
                 cmd.add_argument("--" + name.replace("_","-"), type=Path, required=True)
@@ -238,6 +248,8 @@ def main():
     try:
         if args.mode == "shared-app-plan":
             return shared_app.prepare(args)
+        if args.mode == "capture-shared-app":
+            return readback.capture(args)
         if args.mode == "check-shared-app":
             return shared_app.verify(args)
         if args.mode == "shared-plan":

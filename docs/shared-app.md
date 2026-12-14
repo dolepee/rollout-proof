@@ -61,7 +61,81 @@ values and content hashes, not the working repositories, database files,
 credentials or QNX images. The host rerun applies the same captured bytes;
 it does not reproduce the original file hashes or attest a record's author.
 
-## Check your own applications
+## Use a built-in reader, no observer code needed
+
+Use this for two **closed, private lab state files**. The station can be a
+one-line UTF-8 text file, a string at an exact JSON object field, or a
+single text value in SQLite. The auditor can be a closed SQLite ledger of
+ordered text rows. The reader opens no real broker connection and does not
+start, configure or send data to either app.
+
+Create a readback profile such as the one below. Replace the baseline
+placeholders with the SHA256s saved when the starting app files were
+approved. Declare the independent starting and required station values, not
+values copied from an observed failure. The audit expectation still comes
+from the separately approved audit policy for this QNX receipt.
+
+~~~json
+{
+  "schema": "qnx-readback-profile/1",
+  "station": {
+    "read": {"kind": "json-field", "keys": ["current", "door"]},
+    "baseline": "separately approved SHA256 of the starting station file",
+    "before": "door-01",
+    "expected": "door-03"
+  },
+  "audit": {
+    "read": {"kind": "sqlite-rows", "table": "events", "column": "route", "order": "id"},
+    "baseline": "separately approved SHA256 of the starting audit file",
+    "before": []
+  }
+}
+~~~
+
+Use **text** for a one-line station file (no normalization of spaces or
+leading zeroes), or **sqlite-value** with the same table/column/order fields
+as **sqlite-rows**, but exactly one row. SQLite table and column names must
+be simple identifiers. The order column must be the table's single
+**INTEGER PRIMARY KEY**; the selected values must be text. Only ordinary
+tables are supported. The app reader takes a private, read-only snapshot
+of a regular file no larger than 1 MiB. It stops on journals, WAL databases,
+views, unordered rows, more than 32 rows, file changes during readback
+or missing fields. SQLite mode needs Python's SQLite support with
+**table_list**. It does not need the separate SQLite CLI or any custom SQL.
+Use a lab copy or the app's existing closed export, not its running database.
+
+From the same approved broker receipt:
+
+~~~sh
+python3 rollback.py shared-app-plan --record "$record" --receipt "$SOURCE_SHA256"   --plan "$plan" --trial "$trial" --run "$RUN_SHA256" --result "$RESULT_SHA256"   --readback-profile readbacks.json --station-state board.json   --audit-state ledger.sqlite --out build/app-trial
+
+# Review the pinned starting files, expected values and App Run SHA256.
+python3 rollback.py capture-shared-app --record "$record" --receipt "$SOURCE_SHA256"   --plan "$plan" --trial "$trial" --run "$RUN_SHA256" --result "$RESULT_SHA256"   --app-request build/app-trial/request.json --app-run "$APP_RUN_SHA256"   --readback-profile readbacks.json --station-state board.json   --audit-state ledger.sqlite --out build/app-readbacks
+~~~
+
+The capture command reads both starting files, then identifies each
+recorded payload in order. In another terminal or in the app, apply that
+payload through your **existing** lab app and close or commit its state.
+Type **OBSERVE** only after the commit. The reader takes the readback at
+that boundary and rereads both files after the final step. It does not
+control the apps or verify that they actually consumed a payload at that
+moment; the operator is responsible for that part of the rehearsal. The
+two records are written only after the observations are complete. An
+interrupted attempt needs new approved input copies and a new output
+directory. No app is started and no profile command is executed.
+
+Save the station and audit readback SHA256s from capture, then use
+**check-shared-app** as below with **build/app-readbacks/station.json** and
+**build/app-readbacks/audit.json**. The readable result names the first
+bad commit and shows what was saved, what was expected, and what was
+found after reopening. **--json** keeps the existing decision format.
+
+## Use your own observer for other applications
+
+If your app uses a different database, requires filters or an API to read
+its state, or cannot expose a closed file, use the existing independently
+pinned observation exchange below. Do not patch the built-in reader to
+accept opaque commands, live databases or arbitrary SQL.
 
 Use only an isolated lab with a trusted recorder and app-owner observers.
 This is a **readback interchange**, not an app launcher, a signature or a
