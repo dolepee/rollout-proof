@@ -9,6 +9,7 @@ import stat
 
 from . import guest, imported, publisher, returning
 from .contract import OLD, digest, encoded, exact, need, parse, pin, read
+from .diagnostics import capture_interruptions
 from .engine import save
 
 SCHEMA = "qnx-shared/1"
@@ -500,7 +501,8 @@ def capture(args):
         checkpoint = read_checkpoint(args.checkpoint, source.checkpoint["sha256"])
     imported.check_guest(args.guest, profile)
     # Once capture starts, a failure cannot silently reuse the approval dir.
-    with (args.trial/"result.json").open("xb") as sink:
+    with (args.trial/"result.json").open("xb") as sink, \
+            capture_interruptions(args.trial, "native-guest", "shared-rehearsal"):
         with guest.boot_guest(args.guest) as q:
             facts = matrix(q, task, args.run, source, checkpoint)
         if checkpoint is not None:

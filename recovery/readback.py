@@ -13,6 +13,7 @@ import tempfile
 
 from . import shared, shared_app
 from .contract import digest, encoded, exact, need, parse, pin, read
+from .diagnostics import capture_interruptions
 from .engine import save
 
 PROFILE = "qnx-readback-profile/1"
@@ -230,7 +231,7 @@ def observe(task, run, profile, paths, prepared, runner=None):
                       file=sys.stderr, flush=True)
                 try:
                     answer = input()
-                except (EOFError, KeyboardInterrupt):
+                except EOFError:
                     raise ValueError("app observations incomplete") from None
                 need(answer == "OBSERVE", "app observation not confirmed")
             samples[role].append(dict(step=step["step"], **sample(paths[role], role, profile[role]["read"]), **extra))
@@ -251,7 +252,10 @@ def record(args):
     shared_app.scope(task)
     need(task["broker"] == broker, "application request belongs to a different broker plan, receipt or checkpoint")
     unattended = shared_app.is_local(task)
-    from .hostapp import app_arguments, preflight, trial
+    from .hostapp import MAX_TIMEOUT, app_arguments, preflight, trial
+    timeout = getattr(args, "app_timeout_seconds", None)
+    need(timeout is None or (unattended and type(timeout) is int and 1 <= timeout <= MAX_TIMEOUT),
+         "--app-timeout-seconds requires a separately approved trusted local app execution")
     app, by_role = app_arguments(args)
     need(any(v is not None for v in (app, *by_role.values())) == unattended,
          "supply trusted local entry points only for their separately approved unattended run")
@@ -265,12 +269,13 @@ def record(args):
              (args.trial, args.record, args.app_request.parent)),
          "keep observations outside the approved app, source and broker records")
     approved_baseline = initial(task, args.app_run, profile, paths)
-    session = trial(app_inputs, task, paths, profile) if unattended else nullcontext()
+    session = trial(app_inputs, task, paths, profile, timeout) if unattended else nullcontext()
     with session as runner:
         active = runner.states if runner else paths
         prepared = initial(task, args.app_run, profile, active) if runner else approved_baseline
         root.mkdir(mode=0o700, parents=True, exist_ok=False)
-        records = observe(task, args.app_run, profile, active, prepared, runner)
+        with capture_interruptions(getattr(args, "interruption_dir", root), "host", "app-readback"):
+            records = observe(task, args.app_run, profile, active, prepared, runner)
     need(profile_and_paths(args) == (profile, paths) and shared_app.pinned(args.app_request, args.app_run) == task,
          "profile or application approval changed during observation")
     final_broker, held = shared_app.context(args)

@@ -21,9 +21,14 @@ The first command rechecks recorded deliveries from QNX 8. The second rechecks s
 
 The host CLI (`python3 rollback.py`) uses **0** for success, **2** for a measured
 HOLD, and **3** when it cannot make a trustworthy decision. An invalid
-invocation also exits 3, with its own message on stderr. Argument errors print
-no JSON even when `--json` was requested. The native QNX `rollout-proof` binary
+invocation also exits 3, with a separate message on stderr or a structured
+STOP on stdout when `--json` is requested. The native QNX `rollout-proof` binary
 has [its own exit codes and arguments](docs/using-rollout-proof.md).
+
+Use the [first-hour guide](docs/first-hour.md) to check your setup, adapt a
+manifest and try an app readback. To run the same offline host tests configured
+for GitHub Actions, run `python3 -BS tools/rollout-proof-setup.py doctor --developer`
+and `python3 -BS scripts/run-host-tests.py`. They do not build or boot QNX.
 
 ## Check the returning worker
 

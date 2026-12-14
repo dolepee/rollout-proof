@@ -14,6 +14,7 @@ import subprocess
 import time
 
 from .contract import BINARIES, NEW, OLD, digest, exact, need, read
+from .diagnostics import Interrupted
 
 BOUND = 2
 CHANNEL = "qnx-gawk-tcp/1"
@@ -50,7 +51,7 @@ class Capture:
         need((self.socket and request["channel"] == CHANNEL) or (not self.socket and not self.live),
              "missing or unsupported QNX loopback channel")
 
-    def receive(self, pattern, limit):
+    def receive(self, pattern, limit, stage="guest-command"):
         if not self.live:
             need(self.offset < len(self.records), "incomplete QNX serial evidence")
             item = self.records[self.offset]
@@ -58,16 +59,29 @@ class Capture:
         else:
             deadline = time.monotonic() + limit
             raw = bytearray()
-            while time.monotonic() < deadline and len(raw) <= 32768:
-                if not select.select([self.vm.stdout], [], [], 0.25)[0]:
+            reason = "timeout"
+            while len(raw) <= 32768:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if not select.select([self.vm.stdout], [], [], min(0.25, remaining))[0]:
                     continue
                 block = os.read(self.vm.stdout.fileno(), 16384)
                 if not block:
+                    reason = "serial-ended"
                     break
                 raw.extend(block)
                 if re.search(pattern, raw):
                     break
-            need(re.search(pattern, raw), "QNX guest did not complete a bounded command")
+            if not re.search(pattern, raw):
+                phase = "readiness marker" if stage == "guest-readiness" else "serial command"
+                if len(raw) > 32768:
+                    reason = "serial-limit"
+                summary = {"timeout": f"did not complete within {limit} seconds",
+                           "serial-ended": "was not observed before the serial stream ended",
+                           "serial-limit": "exceeded the bounded serial output"}[reason]
+                raise Interrupted(f"QNX {phase} {summary}; check the isolated guest and use a fresh capture",
+                                  "native-guest", stage, reason, limit if reason == "timeout" else None)
             item = raw.decode("ascii")
             self.records.append(item)
         self.offset += 1
@@ -77,10 +91,10 @@ class Capture:
         if self.target is not None:
             # A fixed line supplied by the operator, never a shell command.
             marker = self.target["ready"]
-            raw = self.receive(rb'(?:^|\n)' + re.escape(marker.encode()) + rb'\r*\n', 75)
+            raw = self.receive(rb'(?:^|\n)' + re.escape(marker.encode()) + rb'\r*\n', 75, "guest-readiness")
             need(raw.splitlines().count(marker) == 1, "missing dedicated guest readiness marker")
             return
-        raw = self.receive(rb'RESTORE_COMPARE_STATUS=0\r*\n', 75)
+        raw = self.receive(rb'RESTORE_COMPARE_STATUS=0\r*\n', 75, "guest-readiness")
         need(raw.count("RESTORE_COMPARE_STATUS=") == 1 and "RESTORE_COMPARE_STATUS=0\n" in raw,
              "comparison guest did not complete")
         need(raw.count("RESTORE_COMPARE_TARGET=QNX 8.0.0 x86pc\n") == 1, "unexpected target")

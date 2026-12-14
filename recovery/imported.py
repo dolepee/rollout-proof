@@ -10,6 +10,7 @@ import secrets
 
 from . import returning
 from .contract import OLD, choose, digest, encoded, exact, judge, need, parse, pin, read, require_evidence_entries
+from .diagnostics import capture_interruptions
 from .engine import identity, save
 from .guest import CHANNEL, Capture, boot_guest, unpack
 
@@ -252,7 +253,7 @@ def capture(directory, p, contract_hash, before, journal, guest, plan, client=No
     save(directory / "request.json", encoded(request) + b"\n")
     save(directory / "baseline.json", before)
     save(directory / "journal.jsonl", journal)
-    with boot_guest(guest) as q:
+    with capture_interruptions(directory, "native-guest", "imported-rehearsal"), boot_guest(guest) as q:
         try:
             rows = replay(q, p, request, baseline, events, client, plan)
         finally:

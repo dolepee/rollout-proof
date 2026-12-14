@@ -5,6 +5,7 @@ import secrets
 
 from . import client, imported
 from .contract import NEW, OLD, digest, encoded, exact, need, parse, pin, read, require_evidence_entries
+from .diagnostics import capture_interruptions
 from .engine import application_writes, describe, identity, journal, save
 from .guest import CHANNEL, Capture, boot_guest, check_host
 
@@ -202,7 +203,7 @@ def capture(args, launch=None):
     data["request.json"] = encoded({"channel": CHANNEL, "nonce": secrets.token_hex(32), "inputs": args.pin}) + b"\n"
     for name, raw in data.items():
         save(origin/name, raw)
-    with boot_guest(args.guest) as q:
+    with capture_interruptions(args.out, "native-guest", "publisher-capture"), boot_guest(args.guest) as q:
         try:
             emitted = workflow(q, data, origin, launch)
         finally:

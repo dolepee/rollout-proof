@@ -57,13 +57,18 @@ class EntryGuide(unittest.TestCase):
             self.assertNotRegex(text, r"""(?i)(?:src|href)\s*=\s*["'](?:https?:)?//""")
 
     def test_invalid_invocation_is_distinct_from_independently_pinned_evidence_stop(self):
-        for args in (("example", "receipt", "--wrong-flag"), ("check-shared", "--json")):
-            with self.subTest(arguments=args):
-                parse = self.run_cli("rollback.py", *args)
-                self.assertEqual(parse.returncode, 3)
-                self.assertEqual(parse.stdout, "")
-                self.assertIn("STOP: invalid invocation (exit 3)", parse.stderr)
-                self.assertIn("--help", parse.stderr)
+        parse = self.run_cli("rollback.py", "example", "receipt", "--wrong-flag")
+        self.assertEqual(parse.returncode, 3)
+        self.assertEqual(parse.stdout, "")
+        self.assertIn("STOP: invalid invocation (exit 3)", parse.stderr)
+        self.assertIn("--help", parse.stderr)
+        usage = self.run_cli("rollback.py", "check-shared", "--json")
+        self.assertEqual(usage.returncode, 3)
+        self.assertEqual(usage.stderr, "")
+        self.assertEqual(json.loads(usage.stdout), dict(
+            status=3, qualified=None, deployment=False,
+            error="missing required command or options; "
+                  "use rollback.py --help, then add --help after the subcommand for its options."))
         failed = self.run_cli("rollback.py", "check-gate", "--record", RETURNING,
                               "--plan", "session-journal", "--receipt", "0"*64, "--json")
         self.assertEqual(failed.returncode, 3)

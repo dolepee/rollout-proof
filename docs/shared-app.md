@@ -195,7 +195,11 @@ unverifiable inputs. Once a session has a readback folder or receipt pins,
 leave that folder untouched, even if the app stopped before sealing receipts.
 To try again, run **--prepare** with a fresh **--session** and approve the new
 run. If a host command times out, check that the reported role completes
-synchronously before trying again. An existing receipt file is not a verdict.
+synchronously before trying again. An approved trusted local app execution
+may use `--app-timeout-seconds N` (1 to 30 seconds per invocation, default 10);
+omit it during preparation or offline verification. A caught interruption
+can leave a bounded `capture-interrupted.json` note. Neither that note nor an
+existing receipt file is a verdict.
 For a second opinion, preserve
 the original broker pins, **approval/request.json**, **receipt-pins.json**, and the two
 **readbacks**. After a completed pass or app-effect HOLD, the terminal prints
