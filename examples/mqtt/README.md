@@ -79,6 +79,6 @@ When the build and run hosts differ, copy the three recovery image files and `ev
 
 The old broker acknowledges one retained message. The new broker acknowledges a second after the upgrade and saves both to its format-4 database. The old broker exits 1 when it attempts to open that file. The recovery gate verifies that restarting 1.5.6 on the same database restores both exact payloads to fresh subscribers. The path, device, inode, and SHA-256 match before the downgrade attempt, after rejection, before restart, and after recovery. Both publishes happen before the downgrade.
 
-See the [recorded recovery run](../../evidence/qnx-8.0.0-mqtt-recovery.txt) and [adapter checksum](../../evidence/qnx-8.0.0-mqtt-recovery.adapter.sha256). The [README command](../../README.md#verify-the-clean-checkout-qnx-run) renders the combined report from the recorded captures.
+See the [recorded recovery run](../../evidence/qnx-8.0.0-mqtt-recovery.txt) and [adapter checksum](../../evidence/qnx-8.0.0-mqtt-recovery.adapter.sha256). The [README command](../../README.md#verify-the-earlier-native-suite) renders the combined report from the recorded captures.
 
 The [upstream Mosquitto documentation](https://mosquitto.org/man/mosquitto-conf-5.html) describes how the built-in persistence format can change between releases. The [QNX ports build instructions](https://github.com/qnx-ports#build-examples) describe the QNX SDK build environment.

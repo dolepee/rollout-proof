@@ -8,7 +8,7 @@ usage() {
 mode=${2:-}
 terminal=ROLLOUT_QEMU_STATUS
 marker=ROLLOUT_
-qemu_options=(-display none -monitor none)
+qemu_options=(-display none -monitor none -nic none)
 case "$#:$mode" in
     1:) verify_flags=(--require-reviewed --require-provenance) ;;
     2:--require-mqtt) verify_flags=(--require-mqtt --require-provenance) ;;
@@ -22,7 +22,6 @@ case "$#:$mode" in
         suite_capture="$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
         verify_flags=(--require-provenance)
         terminal=RTMOMS_QNX_STATUS
-        qemu_options+=(-nic none)
         ;;
     *) usage ;;
 esac
