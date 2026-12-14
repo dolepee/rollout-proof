@@ -68,7 +68,9 @@ Components arrive in the order to test. The adapter must:
 - exit non-zero if the sequence could not be run at all.
 
 `step` is the position in the order, `0` being the baseline before any
-replacement. Each `metric` must be one declared with `expect`. Example:
+replacement. Only metrics declared with `expect` affect the verdict.
+Additional well-formed metrics may be emitted and are ignored for the
+decision; they still count toward the 32-metric limit per step. Example:
 
 ```
 0 broker_ready 1
@@ -82,10 +84,11 @@ replacement. Each `metric` must be one declared with `expect`. Example:
 What the checker enforces:
 
 - every expected metric must be emitted at every step, exactly once,
-- a missing metric is a failure, not a pass,
-- the **first** expectation that does not match names the failing metric and
-  blocks that order,
-- values are parsed as integers; anything else is rejected.
+- a missing required metric makes the trial inconclusive, not a pass,
+- an observed expectation mismatch after the baseline blocks that order;
+  a failing baseline makes the trial inconclusive,
+- values are parsed as nonnegative decimal integers; malformed or duplicate
+  observations are not accepted.
 
 An adapter is a normal program — shell, C, Python — provided it follows the
 argument and stdout contract. `src/mqtt.c` is a working implementation of the
@@ -94,42 +97,44 @@ same contract inside the checker.
 ## 3. Run it
 
 ```sh
-# What orders exist under the declared constraints?
-rollout-proof plan workloads/mqtt.conf
-
-# One explicit order you have decided to ship.
-rollout-proof verify workloads/mqtt.conf upgrade broker subscriber
-
-# Search a direction, or verify the order you name.
+# CI or a release check: enforce policy for the exact proposed order.
 rollout-proof gate workloads/mqtt.conf upgrade broker subscriber
+
+# Diagnose one explicit order without using it as a policy gate.
+rollout-proof verify workloads/mqtt.conf upgrade subscriber broker
+
+# Search for a passing plan in one direction, or search both directions.
 rollout-proof gate workloads/mqtt.conf rollback
+rollout-proof plan workloads/mqtt.conf
 ```
 
-Exit codes:
+For an explicit order, list every manifest component exactly once.
+Use `gate MANIFEST upgrade|rollback COMPONENT...` for the CI decision.
+If the declared precedence rules exclude that order, `gate` returns
+`2` with reason `policy_excluded` without running the adapter.
+`verify` is a diagnostic: it can run that same excluded order and record
+`"policy":"excluded"`, even when its measured checks pass.
 
 | Code | Meaning |
 | --- | --- |
-| `0` | Verified: every tested order met every expectation. |
-| `2` | Blocked: an order failed; the first failed metric is named. |
-| `3` | Inconclusive: the declared order was not established, or eligible orders were left untested within budget. |
-| `1` | Usage or manifest error. |
+| `0` | A tested order met the requirements. For an approving gate or search result, use only the reported `plan`. A successful diagnostic is not policy approval. |
+| `2` | The requested order or direction was blocked. This can be a policy refusal rather than a failed workload measurement. |
+| `3` | Inconclusive: for example, measurements were incomplete, the search budget was exhausted, or its model could not establish the decision. |
+| `1` | Invalid usage, manifest, or setup. |
 
-Output is one JSON object per line with `workload`, `direction`, `verdict`,
-`coverage`, `unexecuted`, and on failure the `step`, `component` and
-`first_failed_metric`. `unexecuted` counts policy-eligible orders the budget did
-not reach — read it before treating an approval as more than "the order you
-declared passed its own trial".
+Output is JSON Lines with different records for steps, trials and decisions.
+Step records report the component and first failed metric when applicable.
+Search coverage and decision fields such as `scope`, `coverage` and
+`unexecuted` are conditional, not present in every decision. When reported,
+`unexecuted` counts eligible orders that did not run, not just orders skipped
+because of the trial budget.
 
 ## 4. What a decision means
 
-- **Verified** is scoped to what ran. Read `coverage` and `unexecuted` with it.
-- **Blocked** names the requirement that failed — the failure you did not want
-  to find on a gateway.
-- **Inconclusive** is a correct answer, not an error: the tool will not claim
-  what it did not test.
-
-A gate decision measures the orders you chose to test, with the untested count
-printed beside it. It is not a proof that every order is safe.
+A successful search identifies one tested plan. It does not qualify every
+eligible order or imply that every other tested order passed. Use a complete
+explicit `gate` order to recheck the order you intend to ship. Keep the
+recorded plan and observed evidence with the tested inputs and configuration.
 
 ## 5. Licence
 
