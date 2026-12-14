@@ -37,8 +37,8 @@ def context(args):
                   checkpoint=row["checkpoint_sha256"], contract=source.contract, topic=source.topic,
                   clients=dict(station=(task["station"]["replacement_id"] if not row["station_resumed"]
                                         else task["station"]["client_id"]), audit=task["audit"]["client_id"]),
-                  streams={role: row[role] for role in ROLES}, audit_history=task["audit"]["history"])
-    if task["schema"] == shared.EXTERNAL_SCHEMA:
+                  streams={role: row[role] for role in ROLES}, audit_history=source.expected_audit)
+    if task["schema"] in shared.OWNED_SCHEMAS:
         # Only evidence() may supply this binding. Never import backup state
         # here or accept a separately supplied summary of its delivery result.
         checkpoint = task["checkpoint"]
@@ -48,6 +48,8 @@ def context(args):
             schema=task["schema"], backup_sha256=checkpoint["sha256"],
             facts_sha256=digest(shared.canonical(checkpoint["facts"])),
             initial_queues=facts["initial_queues"])
+        if task["schema"] == shared.BACKLOG_SCHEMA:
+            broker["owned_checkpoint"]["audit_prefix_sha256"] = task["audit_prefix"]["sha256"]
     return broker, row["errors"]
 
 

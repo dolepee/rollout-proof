@@ -13,6 +13,9 @@ from .engine import save
 
 SCHEMA = "qnx-shared/1"
 EXTERNAL_SCHEMA = "qnx-shared/2"
+BACKLOG_SCHEMA = "qnx-shared/3"
+OWNED_SCHEMAS = (EXTERNAL_SCHEMA, BACKLOG_SCHEMA)
+PREFIX_SCHEMA = "qnx-shared-audit-prefix/1"
 FACTS_SCHEMA = "qnx-shared-checkpoint/1"
 CHECKPOINT_LIMIT = 16 * 1024
 STATION = "qnx-shared-station/1"
@@ -39,7 +42,24 @@ def read_checkpoint(path, expected):
     return raw
 
 
-def approved_checkpoint(checkpoint, station, audit, desired, writes):
+def audit_backlog(approved, backup, station, audit, writes):
+    exact(approved, "sha256 record")
+    raw, record = approved["sha256"], approved["record"]
+    need(pin(raw) and digest(canonical(record)) == raw, "wrong independently approved audit prefix SHA256")
+    exact(record, "schema " + " ".join(SCOPE) + " checkpoint_sha256 station_id audit_id history")
+    need(record["schema"] == PREFIX_SCHEMA and record["checkpoint_sha256"] == backup
+         and type(record["base"]) is int and type(record["tip"]) is int
+         and all(record[k] == station[k] for k in SCOPE)
+         and record["station_id"] == station["client_id"] and record["audit_id"] == audit["client_id"],
+         "audit prefix must bind the exact backup, scope and both original client identities")
+    history = record["history"]
+    need(type(history) is list and 1 <= len(history) and len(history) + len(writes) <= 16
+         and all(type(v) is str and v.isprintable() and 0 < len(v.encode("utf-8")) <= 512 for v in history),
+         "audit prefix must be a known nonempty ordered list with at most 16 deliveries including the journal")
+    return history
+
+
+def approved_checkpoint(checkpoint, station, audit, desired, writes, *, prefix=None):
     exact(checkpoint, "sha256 facts")
     need(pin(checkpoint["sha256"]), "missing approved checkpoint SHA256")
     facts = checkpoint["facts"]
@@ -59,14 +79,22 @@ def approved_checkpoint(checkpoint, station, audit, desired, writes):
     need(type(queued) is list and len(queued) + len(writes) <= 16
          and all(type(v) is str and v.isprintable() and 0 < len(v.encode("utf-8")) <= 512 for v in queued),
          "declare the exact station queue, with at most 16 deliveries including the journal")
-    need(facts["audit_pending"] == [], "pre-window auditor messages are unsupported; declare an empty audit queue")
-    return [queued, []]
+    if prefix is None:
+        need(facts["audit_pending"] == [], "pre-window auditor messages are unsupported; declare an empty audit queue")
+        return [queued, []]
+    need(queued == [], "known audit backlog mode requires an empty starting station queue")
+    planned = audit_backlog(prefix, checkpoint["sha256"], station, audit, writes)
+    need(facts["audit_pending"] == planned, "checkpoint facts differ from the independently approved audit prefix")
+    return [queued, planned]
 
 
 def inputs(task, record):
-    external = type(task) is dict and task.get("schema") == EXTERNAL_SCHEMA
-    exact(task, "schema nonce source plan station audit" + (" checkpoint" if external else ""))
-    need(task["schema"] in (SCHEMA, EXTERNAL_SCHEMA) and pin(task["nonce"]) and pin(task["source"])
+    schema = task.get("schema") if type(task) is dict else None
+    external = schema in OWNED_SCHEMAS
+    backlog = schema == BACKLOG_SCHEMA
+    exact(task, "schema nonce source plan station audit" + (" checkpoint" if external else "")
+          + (" audit_prefix" if backlog else ""))
+    need(schema in (SCHEMA, *OWNED_SCHEMAS) and pin(task["nonce"]) and pin(task["source"])
          and task["plan"] in PLANS, "invalid shared request")
     data, files = publisher.verify(record, task["source"], quiet=True)
     profile, _, _ = publisher.validate(data)
@@ -109,9 +137,13 @@ def inputs(task, record):
     need(len(set(cids)) == len(cids) and profile.get("client_id") not in cids,
          "publisher, station, audit and replacement identities must be distinct")
     checkpoint = task.get("checkpoint")
-    initial = approved_checkpoint(checkpoint, station, audit, desired, writes) if external else None
+    prefix = task.get("audit_prefix")
+    need(not backlog or type(prefix) is dict, "known audit backlog needs independently approved prefix evidence")
+    initial = approved_checkpoint(checkpoint, station, audit, desired, writes, prefix=prefix) if external else None
+    expected_audit = initial[1] + writes if backlog else audit["history"]
     return SimpleNamespace(desired=desired, contract=contract, baseline=baseline, journal=journal,
-                           topic=topic, replace=replaced, checkpoint=checkpoint, initial=initial)
+                           topic=topic, replace=replaced, checkpoint=checkpoint, initial=initial,
+                           backlog=backlog, expected_audit=expected_audit)
 
 
 def prepare(args):
@@ -122,6 +154,16 @@ def prepare(args):
         need(all(x is not None for x in chosen), "supply all three checkpoint approval arguments or none")
         task.update(schema=EXTERNAL_SCHEMA, checkpoint={
             "sha256": args.checkpoint_pin, "facts": parse(read(args.checkpoint_facts, 16384))})
+    prefix_path = getattr(args, "audit_prefix", None)
+    prefix_pin = getattr(args, "audit_prefix_pin", None)
+    if prefix_path is not None or prefix_pin is not None:
+        need(all(x is not None for x in chosen) and prefix_path is not None and pin(prefix_pin),
+             "known audit backlog needs a stopped checkpoint plus a separately approved prefix and SHA256")
+        raw = read(prefix_path, 16384)
+        need(digest(raw) == prefix_pin, "wrong independently approved audit prefix SHA256")
+        prefix = parse(raw)
+        need(canonical(prefix) == raw, "require canonical independently approved audit prefix")
+        task.update(schema=BACKLOG_SCHEMA, audit_prefix=dict(sha256=prefix_pin, record=prefix))
     source = inputs(task, args.record)
     if source.checkpoint is not None:
         read_checkpoint(args.checkpoint, source.checkpoint["sha256"])
@@ -179,7 +221,7 @@ def observed_row(policy, audit, source, retained, settings, history, resumed, au
         errors["station"] = "wrong first setting"
     elif any(v != policy["current"] for v in settings):
         errors["station"] = "unexpected later setting"
-    if history != audit["history"]:
+    if history != (source.expected_audit if source.backlog else audit["history"]):
         errors["audit"] = "incomplete or different ordered history"
     return dict(retained=retained, station=settings, audit=history, station_resumed=resumed,
                 audit_resumed=audit_resumed, errors=errors)
@@ -219,6 +261,26 @@ def probe_checkpoint(q, source, clients):
         returning.settle(q, hello, frames, 0x32)
         observed.append(values)
     return observed
+
+
+def observe_backlogged_audit(q, client):
+    # The separately acknowledged original deliveries, not protocol retries, are
+    # the observation. A complete but different stream can HOLD; absent or
+    # inconsistent capture is not enough evidence to classify a plan.
+    hello = returning.connect(client)
+    reply = returning.exchange(q, hello)
+    need(reply.startswith(returning.RESUMED), "required original audit session not witnessed")
+    frames = returning.decode(reply[4:], client["topic"], 0x32)
+    need(frames, "no witnessed audit deliveries after restoring the plan")
+    delivered = returning.values(client["topic"], frames)
+    returning.settle(q, hello, frames, 0x32)
+    return True, delivered
+
+
+def confirm_drained(q, clients):
+    for client in clients:
+        need(returning.exchange(q, returning.connect(client)) == returning.RESUMED,
+             "original session missing or queue not empty after acknowledging deliveries and restarting")
 
 
 def matrix(q, task, run, source, raw_checkpoint=None):
@@ -290,12 +352,22 @@ def matrix(q, task, run, source, raw_checkpoint=None):
                 else:
                     resumed, messages = returning.observe(q, clients[0], choices[plan], queues[0])
                     need(resumed, "required original station session not witnessed")
-                present, history = returning.observe(q, clients[1], choices[plan], queues[1])
+                if source.backlog:
+                    present, history = observe_backlogged_audit(q, clients[1])
+                else:
+                    present, history = returning.observe(q, clients[1], choices[plan], queues[1])
                 row = observed_row(station, audit, source, view, messages, history, resumed, present)
                 need(retained() == view, "retained state changed while observing clients")
             # Use the stopped state after all observations in this arm. Witness
             # the old subscription on a copy, never connect it in this arm itself.
             q.command("mv state.db arm.db")
+            if source.backlog:
+                stopped = q.checkpoint("arm.db")
+                restore("arm.db", stopped)
+                with q.broker(OLD):
+                    confirm_drained(q, clients)
+                q.command("mv state.db drained.db")
+                need(q.checkpoint("arm.db") == stopped, "queue confirmation changed the preserved observation")
             if variant == REPLACEMENT:
                 stopped = q.command("$bin/verify-sha dgst -sha256 arm.db").split()
                 need(stopped and pin(stopped[-1]), "missing stopped replacement checkpoint")
@@ -329,6 +401,9 @@ def report(args, task, source, facts, *, fresh_capture=False):
         station=task["station"], audit=task["audit"], **facts, deployment=False)
     if source.checkpoint is not None:
         summary["checkpoint"] = source.checkpoint
+    if source.backlog:
+        summary.update(audit_prefix=task["audit_prefix"], expected_audit_history=source.expected_audit,
+                       app_readback_required=True)
     if args.json:
         print(json.dumps(summary, sort_keys=True))
         return status
@@ -340,6 +415,10 @@ def report(args, task, source, facts, *, fresh_capture=False):
     if source.checkpoint is not None:
         print("Operator-owned stopped QNX lab backup. Original sessions required; replacement not tested.")
         print("Pre-window station queue:", json.dumps(facts["initial_queues"]["station"]))
+    if source.backlog:
+        print("Approved audit prefix SHA256:", task["audit_prefix"]["sha256"])
+        print("Pre-window audit queue:", json.dumps(facts["initial_queues"]["audit"]))
+        print("Both saved app outcomes must also be verified; this is only the delivery decision.")
     for name in PLANS:
         if name not in rows:
             reason = "original identities required for an imported checkpoint" if source.checkpoint is not None else "replacement not authorized"
@@ -354,7 +433,8 @@ def report(args, task, source, facts, *, fresh_capture=False):
             print("    New clean station only. The original remains offline with its queue preserved.")
     print("Result SHA256:", args.result)
     if selected:
-        print("QUALIFIED IN REHEARSAL:", selected, "(exit 0)")
+        print("DELIVERIES QUALIFIED, APP CHECK REQUIRED:" if source.backlog else "QUALIFIED IN REHEARSAL:",
+              selected, "(exit 0)")
     else:
         print("HOLD:", task["plan"], "does not meet both obligations (exit 2)")
         if qualified:

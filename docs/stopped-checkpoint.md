@@ -96,15 +96,17 @@ or observer mismatch stops rather than silently accepting a different approval.
    [checkpoint facts](../examples/checkpoint/pending.facts.json). These example
    facts describe the result above; they are not defaults for another lab.
    Bind to your exact gateway, release, base, tip, topic, IDs and broker hash.
-   Keep `resume-required`, no replacement ID, and no audit backlog.
+   Keep `resume-required` and no replacement ID. The classic mode requires
+   no audit backlog; use the separate [known audit backlog mode](#preserve-a-known-pending-audit-queue)
+   when you have independently recorded pending audit history.
    Independently declare the exact pre-window station messages in order
    (or `[]`). If you do not know the expected starting queue, do not pass
    one off as empty. A bounded manual probe on a sacrificial copy can inform
    your review, never silently rewrite the requirements. This mode supports
    up to 16 deliveries on the named topic, including the pre-window queue.
-   Pre-window audit backlog, already in-flight retries on initial connect,
-   unknown identities, arbitrary database formats, and cross-version
-   checkpoint migration are outside this mode.
+   Already in-flight retries on initial connect, unknown identities,
+   arbitrary database formats, and cross-version checkpoint migration are
+   outside both checkpoint modes.
 
 ```sh
 : "${SOURCE_SHA256:?Use your independently saved source pin}"
@@ -152,3 +154,81 @@ not identify the author, attest that a backup came from a particular device,
 certify that a recorder is trustworthy, or inspect unspecified client state.
 The trusted operator supplies stopped, compatible provenance. Passing this
 bounded rehearsal does not qualify a live system.
+
+## Preserve a known pending audit queue
+
+If the auditor already had queued updates at the backup boundary, the
+existing empty-audit mode cannot qualify that backup. Opt in to the separate
+**qnx-shared/3** mode only with an independently known prefix. Both original
+durable clients must be kept; the station queue must start empty. This is
+still a compatible, stopped Mosquitto 2.0.23 QNX lab backup with the pinned
+lab broker and configuration, not an import of a live device or its config.
+
+Supply the normal checkpoint SHA256 and facts. In the facts, name the exact
+ordered **audit_pending** values. Independently keep a canonical JSON file
+describing the previously acknowledged pending history, not a history
+inferred from the backup's current retained value or the trial's own output:
+
+~~~json
+{"audit_id":"YourAudit","base":100,"checkpoint_sha256":"YOUR_APPROVED_CHECKPOINT_SHA256","gateway":"YourLab","history":["previous-A","previous-B"],"release":"YourRelease","schema":"qnx-shared-audit-prefix/1","station_id":"YourStation","tip":102,"topic":"your/setting"}
+~~~
+
+Use your real values. The pin identifies exact bytes: ASCII JSON with keys
+sorted in every object, compact separators (`,` and `:`), non-ASCII characters
+escaped as JSON `\uXXXX` (surrogate pairs for characters outside the Basic
+Multilingual Plane), and exactly one trailing LF (`\n`). Literal UTF-8 for
+non-ASCII values is not the same canonical byte representation. The parser
+rejects duplicate keys and the serializer rejects non-finite numbers.
+
+From the checkout root, convert a separately prepared draft containing your
+real values using the same parser and serializer as the verifier. This
+writes a new file and does not replace an existing approval:
+
+~~~sh
+(
+  set -C
+  python3 -B - draft-prefix.json > audit-prefix.json <<'PY'
+import sys
+from pathlib import Path
+from recovery.contract import parse
+from recovery.shared import canonical
+
+sys.stdout.buffer.write(canonical(parse(Path(sys.argv[1]).read_bytes())))
+PY
+)
+~~~
+
+Review that output against the independent record of queued messages before
+saving its SHA256. Keep the independently reviewed file's SHA256 outside the
+trial; specify **--audit-prefix FILE --audit-prefix-pin SHA256** on
+`shared-plan` with all three normal checkpoint flags. The prefix binds the
+exact backup, release, topic and both client IDs. The audit policy's **history**
+still covers only the verified new journal; do not duplicate the earlier
+entries in that file. The combined audit delivery is capped at 16 values.
+Never relabel an unknown queue as empty to get past preparation.
+
+Use the normal `run-shared` and `check-shared` commands with the approved
+source, request, result and requested plan hashes. The native probe on a
+sacrificial restore must see exactly the two agreed starting queues without
+resubscribing. Each plan then restores the unmodified original backup. Only
+the new journal is published, not the prefix. The result separately checks
+unchanged preserved checkpoints, both durable sessions, the full observed
+payload history and that acknowledging the observed deliveries drained both
+queues after a further restart. The app steps use the same prefix and new
+journal; the app's separately approved **before** ledger is only what was
+already persisted, not queued items it has not consumed.
+
+* **STOP (3)** when the prefix is missing, wrong, ambiguous, or disagrees with
+  the sacrificial probe, or when the capture is incomplete.
+* **HOLD (2)** when complete evidence shows that the requested plan delivered
+  a different ordered history, or when a separately verified app readback
+  fails to persist the required effects.
+* **Delivery exit 0** is not application qualification. Follow the
+  [paired app check](shared-app.md) on the exact passing broker receipt to
+  verify both saved application effects. A broker HOLD cannot start this step.
+
+Packet IDs identify logical deliveries within these observed MQTT sessions.
+Observed transport retries are acknowledged and not counted again; an
+additional logical delivery counts even when its payload repeats. Payload
+order here is not end-to-end revision identity for indistinguishable bodies,
+an exactly-once guarantee, deployment approval or proof of a native QNX app.

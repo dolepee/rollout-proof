@@ -7,7 +7,10 @@ approved source receipt, requested recovery, checkpoint and broker result.
 
 Use either a verified reconstructed lab broker receipt (**qnx-shared/1**) or
 an [operator-owned stopped lab checkpoint receipt](stopped-checkpoint.md#check-both-apps-after-the-owned-backup)
-(**qnx-shared/2**). An imported receipt must qualify the exact owner-requested
+(**qnx-shared/2**, or **qnx-shared/3** with a separately pinned
+[known audit backlog](stopped-checkpoint.md#preserve-a-known-pending-audit-queue)).
+For the latter, the app check requires the ordered queued prefix as well as the
+new journal in the saved audit ledger. An imported receipt must qualify the exact owner-requested
 plan with both original subscriptions; a held plan never prepares app
 observations. The paired app request also pins the original backup, native
 post-replay checkpoint, starting queues, and identities. The app snapshots

@@ -134,7 +134,7 @@ class Capture:
                          (">" if n == 0 else ">>") + name)
 
     def checkpoint(self, name):
-        need(name in ("state.db", "v1.bak", "v2.saved"), "unknown checkpoint")
+        need(name in ("state.db", "v1.bak", "v2.saved", "arm.db"), "unknown checkpoint")
         output = self.command('$bin/verify-sha dgst -sha256 ' + name)
         fingerprint = output.split()[-1] if output else ""
         need(re.fullmatch("[a-f0-9]{64}", fingerprint), "missing checkpoint digest")
