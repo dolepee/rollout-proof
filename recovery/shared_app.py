@@ -1,8 +1,8 @@
 """Optional app-owner readback for one already qualified shared-topic rehearsal.
 
-This is a data interchange, not a driver. Only the app owner runs their
-application and read-only observer, or exports the corresponding observations
-from existing tooling. A pinned observation is not an attestation of honesty.
+Preparation and offline verification never launch an application. The
+optional host workflow separately records trusted local CLI execution and
+independent readbacks. A pinned observation is not an attestation of honesty.
 """
 import json
 import secrets
@@ -12,6 +12,7 @@ from .contract import digest, encoded, exact, need, parse, pin, read
 from .engine import save
 
 SCHEMA = "qnx-shared-app/1"
+LOCAL_SCHEMA = "qnx-shared-app-local/1"
 ROLES = ("station", "audit")
 LIMIT = 262144
 
@@ -50,8 +51,14 @@ def context(args):
 
 
 def scope(task):
-    exact(task, "schema nonce broker policy")
-    need(task["schema"] == SCHEMA and pin(task["nonce"]), "bad application request")
+    unattended = type(task) is dict and task.get("schema") == LOCAL_SCHEMA
+    exact(task, "schema nonce broker policy" + (" runner" if unattended else ""))
+    need(task["schema"] in (SCHEMA, LOCAL_SCHEMA) and pin(task["nonce"]), "bad application request")
+    if unattended:
+        from .hostapp import require_streams, scope as runner_scope
+        runner_scope(task["runner"])
+        need(type(task["broker"]) is dict, "invalid local app broker binding")
+        require_streams(task["broker"]["streams"])
     p = task["policy"]
     exact(p, "station audit")
     for role in ROLES:
@@ -100,16 +107,22 @@ def difference(role, actual, expected):
     return "; ".join(detail)
 
 
-def report(args, broker, status, errors, observed=None, policy=None):
+def report(args, broker, status, errors, observed=None, policy=None, runner=None):
     result = dict(status=status, qualified=broker["plan"] if status == 0 else None, broker=broker,
                   errors=errors, app_run=getattr(args, "app_run", None), deployment=False)
     if observed is not None:
         result["readbacks"] = observed
         result["readback_receipts"] = {r: getattr(args, r + "_receipt") for r in ROLES}
+    if runner is not None:
+        result["host_runner"] = runner
     if args.json:
         print(json.dumps(result, sort_keys=True))
     else:
-        print("REHEARSAL APPLICATION READBACK | app-owner observations of recorded QNX deliveries")
+        if runner is not None:
+            print("REHEARSAL APPLICATION READBACK | trusted host CLI on recorded QNX deliveries")
+            print("Local app SHA256:", runner["entry_sha256"])
+        else:
+            print("REHEARSAL APPLICATION READBACK | app-owner observations of recorded QNX deliveries")
         print("Requested:", broker["plan"], "| broker result:", broker["result"])
         if "owned_checkpoint" in broker:
             print("Stopped backup SHA256:", broker["owned_checkpoint"]["backup_sha256"],
@@ -141,6 +154,12 @@ def prepare(args):
     from .readback import prepare_policy
     policy = prepare_policy(args)
     task = dict(schema=SCHEMA, nonce=secrets.token_hex(32), broker=broker, policy=policy)
+    app, approved = getattr(args, "trusted_app", None), getattr(args, "trusted_app_sha256", None)
+    if app is not None or approved is not None:
+        need(app is not None and approved is not None and getattr(args, "readback_profile", None) is not None,
+             "unattended preparation needs a stock readback profile, trusted app and approved app SHA256")
+        from .hostapp import approve
+        task.update(schema=LOCAL_SCHEMA, runner=approve(app, approved, broker["streams"]))
     scope(task)
     raw = shared.canonical(task)
     root = args.out
@@ -164,13 +183,17 @@ def assess(task, run, role, obs):
     exact(obs, "schema run role observer samples")
     policy = task["policy"][role]
     need((obs["schema"], obs["run"], obs["role"], obs["observer"]) ==
-         (SCHEMA, run, role, policy["observer"]), "different app run, role or approved observer")
+         (task["schema"], run, role, policy["observer"]), "different app run, role or approved observer")
     steps = checkpoints(task, run, role)
     samples = obs["samples"]
     need(type(samples) is list and len(samples) == len(steps), "incomplete or extra readbacks")
     seen, last, out, failures = {}, None, [], []
     for n, (sample, step) in enumerate(zip(samples,steps)):
-        exact(sample, "step snapshot value")
+        local_commit = task["schema"] == LOCAL_SCHEMA and step["stage"] == "commit"
+        exact(sample, "step snapshot value" + (" exit_status" if local_commit else ""))
+        if local_commit:
+            need(type(sample["exit_status"]) is int and sample["exit_status"] == 0,
+                 "missing successful synchronous local app exit")
         snapshot = sample["snapshot"]
         observed = value(role, sample["value"])
         need(pin(snapshot) and step["step"] == sample["step"], "wrong readback checkpoint or delivery position")
@@ -203,4 +226,4 @@ def verify(args):
         readbacks[role], fail = assess(task, args.app_run, role, obs)
         if fail:
             errors[role] = fail
-    return report(args, broker, 2 if errors else 0, errors, readbacks, task["policy"])
+    return report(args, broker, 2 if errors else 0, errors, readbacks, task["policy"], task.get("runner"))

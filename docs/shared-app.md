@@ -130,6 +130,62 @@ Save the station and audit readback SHA256s from capture, then use
 bad commit and shows what was saved, what was expected, and what was
 found after reopening. **--json** keeps the existing decision format.
 
+## Optional: replay through a trusted local CLI without per-step input
+
+Use this only inside an isolated host lab with private test data and an
+already reviewed, standalone Python app that accepts exactly:
+
+~~~text
+your-app.py station|audit path-to-disposable-state one-recorded-payload
+~~~
+
+The app must perform a synchronous update and exit, leaving the state closed.
+Both roles use this one entry point and the independently approved built-in
+readback profile. The runner accepts simple positional tokens: 1 to 64 ASCII
+letters, numbers, periods, underscores or hyphens, starting with a letter or
+number. An unsupported payload stops; it is not rewritten. Apps without this
+CLI convention, with additional dependencies or endpoints, or with a persistent
+process may need a **small trusted launcher** or the manual path above. This
+is not a general app installer or a sandbox. Review the source and isolate the
+host; never run unknown code or use production endpoints, secrets or files.
+
+With the usual approved broker, state and readback inputs:
+
+~~~sh
+python3 rollback.py shared-app-plan --record "$record" --receipt "$SOURCE_SHA256" \
+  --plan "$plan" --trial "$trial" --run "$RUN_SHA256" --result "$RESULT_SHA256" \
+  --readback-profile readbacks.json --station-state board.json \
+  --audit-state ledger.sqlite --trusted-app ./your-app.py \
+  --trusted-app-sha256 "$APP_SHA256" --out build/app-trial
+
+# Independently check the source pin, approved baselines, expected state,
+# and App Run SHA256 once. Then supply the same local entry point:
+python3 rollback.py capture-shared-app --record "$record" --receipt "$SOURCE_SHA256" \
+  --plan "$plan" --trial "$trial" --run "$RUN_SHA256" --result "$RESULT_SHA256" \
+  --app-request build/app-trial/request.json --app-run "$APP_RUN_SHA256" \
+  --readback-profile readbacks.json --station-state board.json \
+  --audit-state ledger.sqlite --trusted-app ./your-app.py --out build/app-readbacks
+~~~
+
+There are no **OBSERVE** prompts in this mode. The tool copies both closed
+app states and the pinned source into private scratch, starts the pinned
+local interpreter with fixed arguments and no shell, and delivers the
+recorded updates in order for each role. It uses a restricted environment,
+no stdin and a ten-second timeout per command. Nothing in a receipt supplies
+an executable, command string or path. The original state files and entry
+point must remain unchanged. The recorded outputs are readback receipts,
+not the working files.
+
+For each step, the tool independently reopens the saved state using the
+approved reader. It then checks both final states after reopening. A command
+returning 0 is not a commit proof: a wrong saved value still holds. A failed
+or timed-out command, missing state, different approvals or incomplete
+observation stops without sealing readback receipts. A held broker receipt
+never launches either app. The separate **check-shared-app** call verifies
+the two saved receipts without reading the entry point or executing apps.
+This is a host replay of previously captured QNX deliveries, not live
+MQTT, native QNX application execution or proof of exactly-once effects.
+
 ## Use your own observer for other applications
 
 If your app uses a different database, requires filters or an API to read
