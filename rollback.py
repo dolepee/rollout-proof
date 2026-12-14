@@ -32,7 +32,9 @@ EXAMPLES = {
 
 class GateParser(argparse.ArgumentParser):
     def error(self, message):
-        self.exit(3, 'STOP: no qualifying evidence (exit 3): ' + message + '\n')
+        detail = json.dumps(message[:512] + ("..." if len(message) > 512 else ""))[1:-1]
+        self.exit(3, "STOP: invalid invocation (exit 3): " + detail
+                  + "\nRun the command with --help for accepted arguments.\n")
 
 
 def arguments():
@@ -263,7 +265,10 @@ def report(args, contract, rows, selected):
                    deliveries, details or "requirements met"))
         else:
             print("  %-18s %d/%d  %s" % (name, row["met"], row["total"], details or "requirements met"))
-    print("Retained absence: acknowledged subscription plus a retained control within a 2s guest exchange.")
+    window = ("this guest run" if args.mode in ("rehearse", "gate") else
+              "the recorded guest run (no guest started for this check)")
+    print("Retained absence: acknowledged subscription plus a retained control in a 2s exchange from "
+          + window + ".")
     print("Gate receipt SHA256:" if args.mode in ("gate", "check-gate") else "Receipt SHA256:", args.receipt)
     if selected:
         print("QUALIFIED IN REHEARSAL:", selected, "(exit 0)")

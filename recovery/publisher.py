@@ -4,7 +4,7 @@ import re
 import secrets
 
 from . import client, imported
-from .contract import NEW, OLD, digest, encoded, exact, need, parse, pin, read
+from .contract import NEW, OLD, digest, encoded, exact, need, parse, pin, read, require_evidence_entries
 from .engine import application_writes, describe, identity, journal, save
 from .guest import CHANNEL, Capture, boot_guest, check_host
 
@@ -162,8 +162,7 @@ def workflow(q, data, origin, launch=None):
 
 def source_files(directory):
     origin = directory/"source"
-    need(origin.is_dir() and not origin.is_symlink() and set(x.name for x in origin.iterdir()) == set(SOURCE),
-         "incomplete publisher source evidence")
+    require_evidence_entries(origin, SOURCE, "Publisher source evidence")
     return {n: read(origin/n, 1000000 if n == "serial.jsonl" else 65536) for n in SOURCE}
 
 

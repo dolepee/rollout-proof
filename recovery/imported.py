@@ -9,7 +9,7 @@ import re
 import secrets
 
 from . import returning
-from .contract import OLD, choose, digest, encoded, exact, judge, need, parse, pin, read
+from .contract import OLD, choose, digest, encoded, exact, judge, need, parse, pin, read, require_evidence_entries
 from .engine import identity, save
 from .guest import CHANNEL, Capture, boot_guest, unpack
 
@@ -230,8 +230,7 @@ def replay(q, p, request, baseline, events, client=None, plan=None):
 
 
 def verify(directory, p, contract_hash, expected, plan, client=None):
-    need(directory.is_dir() and not directory.is_symlink() and
-         set(x.name for x in directory.iterdir()) == set(FILES), "incomplete imported receipt")
+    require_evidence_entries(directory, FILES, "Imported evidence receipt")
     files = {n: read(directory/n, 1000000 if n == "serial.jsonl" else 65536) for n in FILES}
     need(pin(expected) and identity(files) == expected, "wrong external receipt pin")
     request = parse(files["request.json"])

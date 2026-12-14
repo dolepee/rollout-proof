@@ -46,6 +46,29 @@ def read(path, limit=16384):
     return path.read_bytes()
 
 
+def require_evidence_entries(directory, expected, context):
+    """Explain a fixed directory contract without accepting any extra entries."""
+    need(directory.is_dir() and not directory.is_symlink(),
+         context + ": choose the expected clean evidence directory")
+    seen = {entry.name for entry in directory.iterdir()}
+    expected = set(expected)
+    if seen == expected:
+        return
+
+    def summarize(names):
+        return ", ".join(json.dumps(name[:64] + ("..." if len(name) > 64 else ""))
+                         for name in sorted(names)[:3]) + (
+                             " and %d more" % (len(names)-3) if len(names) > 3 else "")
+
+    issues = []
+    if expected - seen:
+        issues.append("missing " + summarize(expected - seen))
+    if seen - expected:
+        issues.append("unexpected " + summarize(seen - expected))
+    raise ValueError(context + ": " + "; ".join(issues) +
+                     ". Re-extract an untouched copy in a clean directory.")
+
+
 def pin(value):
     return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value)
 
