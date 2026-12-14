@@ -13,6 +13,7 @@ from .engine import save
 
 SCHEMA = "qnx-shared-app/1"
 LOCAL_SCHEMA = "qnx-shared-app-local/1"
+PROFILED_SCHEMA = "qnx-shared-app-local/2"
 ROLES = ("station", "audit")
 LIMIT = 262144
 
@@ -50,13 +51,18 @@ def context(args):
     return broker, row["errors"]
 
 
+def is_local(task):
+    return type(task) is dict and task.get("schema") in (LOCAL_SCHEMA, PROFILED_SCHEMA)
+
+
 def scope(task):
-    unattended = type(task) is dict and task.get("schema") == LOCAL_SCHEMA
+    unattended = is_local(task)
     exact(task, "schema nonce broker policy" + (" runner" if unattended else ""))
-    need(task["schema"] in (SCHEMA, LOCAL_SCHEMA) and pin(task["nonce"]), "bad application request")
+    need(task["schema"] in (SCHEMA, LOCAL_SCHEMA, PROFILED_SCHEMA) and pin(task["nonce"]),
+         "bad application request")
     if unattended:
         from .hostapp import require_streams, scope as runner_scope
-        runner_scope(task["runner"])
+        runner_scope(task["runner"], task["schema"] == PROFILED_SCHEMA)
         need(type(task["broker"]) is dict, "invalid local app broker binding")
         require_streams(task["broker"]["streams"])
     p = task["policy"]
@@ -120,7 +126,14 @@ def report(args, broker, status, errors, observed=None, policy=None, runner=None
     else:
         if runner is not None:
             print("REHEARSAL APPLICATION READBACK | trusted host CLI on recorded QNX deliveries")
-            print("Local app SHA256:", runner["entry_sha256"])
+            entries = runner["entry_sha256"]
+            if type(entries) is dict:
+                for role in ROLES:
+                    print(role.title() + " app SHA256:", entries[role])
+            else:
+                print("Local app SHA256:", entries)
+            if "invocation_sha256" in runner:
+                print("Invocation profile SHA256:", runner["invocation_sha256"])
         else:
             print("REHEARSAL APPLICATION READBACK | app-owner observations of recorded QNX deliveries")
         print("Requested:", broker["plan"], "| broker result:", broker["result"])
@@ -151,32 +164,40 @@ def prepare(args):
     broker, blocked = context(args)
     if blocked:
         return report(args, broker, 2, {"broker": "requested broker plan held; no application request produced"})
+    from .hostapp import app_arguments, approve
     from .readback import prepare_policy
-    policy = prepare_policy(args)
-    task = dict(schema=SCHEMA, nonce=secrets.token_hex(32), broker=broker, policy=policy)
-    app, approved = getattr(args, "trusted_app", None), getattr(args, "trusted_app_sha256", None)
-    if app is not None or approved is not None:
-        need(app is not None and approved is not None and getattr(args, "readback_profile", None) is not None,
-             "unattended preparation needs a stock readback profile, trusted app and approved app SHA256")
-        from .hostapp import approve
-        task.update(schema=LOCAL_SCHEMA, runner=approve(app, approved, broker["streams"]))
-    scope(task)
-    raw = shared.canonical(task)
+    app, by_role = app_arguments(args)
+    inv = getattr(args, "invocation_profile", None)
+    pins_or_profile = (getattr(args, name, None) for name in (
+        "trusted_app_sha256", "station_app_sha256", "audit_app_sha256", "invocation_profile_sha256"))
+    runner = None
+    if any(v is not None for v in (app, inv, *by_role.values(), *pins_or_profile)):
+        need(getattr(args, "readback_profile", None) is not None,
+             "unattended preparation needs a stock readback profile and explicitly trusted app source")
+        runner = approve(args, broker["streams"])
+    result = preparation(broker, prepare_policy(args), runner)
     root = args.out
     need(all(not root.resolve().is_relative_to(p.resolve()) for p in (args.trial, args.record)),
          "keep the application request separate from broker and source evidence")
     root.mkdir(mode=0o700, parents=True, exist_ok=False)
-    save(root/"request.json", raw)
-    run = digest(raw)
-    result = dict(prepared=True, app_run=run, request=task,
-                  steps={r: checkpoints(task, run, r) for r in ROLES}, deployment=False)
+    save(root/"request.json", shared.canonical(result["request"]))
     if args.json:
         print(json.dumps(result, sort_keys=True))
     else:
         print("PREPARED ONLY | no application or guest ran")
         print(json.dumps(result, sort_keys=True))
-        print("App Run SHA256:", run)
+        print("App Run SHA256:", result["app_run"])
     return 0
+
+
+def preparation(broker, policy, runner=None):
+    task = dict(schema=SCHEMA, nonce=secrets.token_hex(32), broker=broker, policy=policy)
+    if runner is not None:
+        task.update(schema=PROFILED_SCHEMA if "invocation_sha256" in runner else LOCAL_SCHEMA, runner=runner)
+    scope(task)
+    run = digest(shared.canonical(task))
+    return dict(prepared=True, app_run=run, request=task,
+                steps={r: checkpoints(task, run, r) for r in ROLES}, deployment=False)
 
 
 def assess(task, run, role, obs):
@@ -189,7 +210,7 @@ def assess(task, run, role, obs):
     need(type(samples) is list and len(samples) == len(steps), "incomplete or extra readbacks")
     seen, last, out, failures = {}, None, [], []
     for n, (sample, step) in enumerate(zip(samples,steps)):
-        local_commit = task["schema"] == LOCAL_SCHEMA and step["stage"] == "commit"
+        local_commit = is_local(task) and step["stage"] == "commit"
         exact(sample, "step snapshot value" + (" exit_status" if local_commit else ""))
         if local_commit:
             need(type(sample["exit_status"]) is int and sample["exit_status"] == 0,

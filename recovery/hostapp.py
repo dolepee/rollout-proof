@@ -1,4 +1,4 @@
-"""Run only an explicitly reviewed, positional local Python app in scratch.
+"""Run only an explicitly reviewed, bounded local Python app in scratch.
 
 A trusted app is not sandboxed by this launcher. The operator must use an
 isolated lab and only code which works on the supplied state file.
@@ -13,19 +13,97 @@ import stat
 import subprocess
 import sys
 import tempfile
+from typing import NamedTuple
 
-from .contract import digest, exact, need, pin
+from .contract import digest, exact, need, parse, pin
 from .engine import save
 
 KIND = "standalone-python-role-state-payload/1"
+PROFILE_KIND = "standalone-python-invocation-profile/1"
+SPLIT_KIND = "standalone-python-role-invocation-profile/1"
+ROLES = ("station", "audit")
+PROFILE_SCHEMA = "qnx-host-invocation-profile/1"
+OPTION = r"--?[A-Za-z0-9][A-Za-z0-9-]{0,31}"
+WORD = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
 TIMEOUT = 10
 RUNTIME_LIMIT = 64 * 1024 * 1024
 
 
-def scope(runner):
-    exact(runner, "kind entry_sha256 interpreter_sha256")
-    need(runner["kind"] == KIND and pin(runner["entry_sha256"]) and pin(runner["interpreter_sha256"]),
+def scope(runner, profiled=False):
+    exact(runner, "kind entry_sha256 interpreter_sha256" + (" invocation_sha256" if profiled else ""))
+    need(runner["kind"] in ((PROFILE_KIND, SPLIT_KIND) if profiled else (KIND,))
+         and pin(runner["interpreter_sha256"]) and (not profiled or pin(runner["invocation_sha256"])),
          "unsupported or unpinned local app runner")
+    sources = runner["entry_sha256"]
+    if runner["kind"] == SPLIT_KIND:
+        exact(sources, "station audit")
+        need(all(pin(sources[role]) for role in ROLES) and sources["station"] != sources["audit"],
+             "pin two distinct trusted local entry points by role")
+    else:
+        need(pin(sources), "unsupported or unpinned local app runner")
+
+
+def app_arguments(args):
+    shared = getattr(args, "trusted_app", None)
+    paths = {role: getattr(args, role + "_app", None) for role in ROLES}
+    return shared, paths
+
+
+def source_paths(args, split):
+    shared, paths = app_arguments(args)
+    if split:
+        need(shared is None and all(paths.values()),
+             "supply both explicit role entry points, without a shared entry point")
+        return paths
+    need(shared is not None and not any(paths.values()),
+         "supply the approved shared entry point, without role-specific entry points")
+    return {"shared": shared}
+
+
+def invocation(path, expected):
+    from .readback import snapshot
+    need(path is not None and pin(expected),
+         "supply the locally reviewed invocation profile and its separately approved SHA256")
+    raw = snapshot(path, limit=4096)
+    need(digest(raw) == expected, "invocation profile differs from its separately approved SHA256")
+    return invocation_shape(parse(raw))
+
+
+def invocation_shape(spec):
+    exact(spec, "schema station audit")
+    need(spec["schema"] == PROFILE_SCHEMA, "unsupported invocation profile")
+    for role in ROLES:
+        args = spec[role]
+        need(type(args) is list and 2 <= len(args) <= 16, "use 2 to 16 ordered arguments for " + role)
+        placeholders = []
+        after_terminator = False
+        for arg in args:
+            if type(arg) is str:
+                need(re.fullmatch(WORD, arg) or (not after_terminator and
+                     (arg == "--" or re.fullmatch(OPTION, arg))),
+                     "static invocation arguments must be simple words, option names or a single --")
+                after_terminator = after_terminator or arg == "--"
+                continue
+            need(type(arg) is dict, "invalid typed invocation argument")
+            exact(arg, "input equals" if "equals" in arg else "input")
+            kind = arg["input"]
+            need(kind in ("state", "payload"), "only state and payload may fill invocation operands")
+            if "equals" in arg:
+                need(not after_terminator and type(arg["equals"]) is str and
+                     re.fullmatch(OPTION, arg["equals"]), "equals requires a fixed option name before --")
+            placeholders.append(kind)
+        need(len(placeholders) == 2 and set(placeholders) == {"state", "payload"},
+             "each role must use exactly one state and one payload operand")
+    return spec
+
+
+def operands(spec, role, scratch_state, payload):
+    if spec is None:
+        return [role, scratch_state, payload]
+    data = {"state": str(scratch_state), "payload": payload}
+    return [arg if type(arg) is str else
+            ((arg["equals"] + "=") if "equals" in arg else "") + data[arg["input"]]
+            for arg in spec[role]]
 
 
 def interpreter():
@@ -48,11 +126,15 @@ def interpreter():
     return path, content.hexdigest()
 
 
-def entry(path, expected):
+def entry_bytes(path):
     from .readback import snapshot
-    need(path is not None and path.suffix == ".py" and pin(expected),
-         "supply a trusted standalone .py file and its independently approved SHA256")
-    raw = snapshot(path)
+    need(path is not None and path.suffix == ".py", "supply a trusted standalone .py file")
+    return snapshot(path)
+
+
+def entry(path, expected):
+    need(pin(expected), "supply a trusted standalone .py file and its independently approved SHA256")
+    raw = entry_bytes(path)
     need(digest(raw) == expected, "local app source differs from its separately approved SHA256")
     return raw
 
@@ -60,7 +142,7 @@ def entry(path, expected):
 def token(payload):
     # Not a path, URL, command-line flag, or command fragment. The exact
     # recorded token is passed as ONE argument; it is never transformed.
-    need(type(payload) is str and re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]{0,63}", payload),
+    need(type(payload) is str and re.fullmatch(WORD, payload),
          "unattended replay needs simple positional payload tokens; use manual capture for other values")
 
 
@@ -72,11 +154,37 @@ def require_streams(streams):
             token(value)
 
 
-def approve(path, expected, streams):
-    entry(path, expected)
+def approve(args, streams):
+    shared_pin = getattr(args, "trusted_app_sha256", None)
+    pins = {role: getattr(args, role + "_app_sha256", None) for role in ROLES}
+    _, roles = app_arguments(args)
+    split = any(v is not None for v in (*roles.values(), *pins.values()))
+    paths = source_paths(args, split)
+    inv = getattr(args, "invocation_profile", None)
+    inv_pin = getattr(args, "invocation_profile_sha256", None)
+    if split:
+        need(shared_pin is None and inv is not None and all(pin(pins[role]) for role in ROLES),
+             "separate entry points require both app digests and an invocation profile, without a shared digest")
+    else:
+        pins = {"shared": shared_pin}
+    if inv is not None or inv_pin is not None:
+        invocation(inv, inv_pin)
+    for name, path in paths.items():
+        entry(path, pins[name])
     require_streams(streams)
+    return runner_approval(pins, inv_pin)
+
+
+def runner_approval(pins, inv_pin):
+    split = set(pins) == set(ROLES)
+    need(split or set(pins) == {"shared"}, "supply trusted local app source hashes")
     _, runtime = interpreter()
-    return dict(kind=KIND, entry_sha256=expected, interpreter_sha256=runtime)
+    kind = SPLIT_KIND if split else PROFILE_KIND if inv_pin is not None else KIND
+    approved = dict(kind=kind, entry_sha256=pins if split else pins["shared"], interpreter_sha256=runtime)
+    if inv_pin is not None:
+        approved["invocation_sha256"] = inv_pin
+    scope(approved, inv_pin is not None)
+    return approved
 
 
 def kill_group(process):
@@ -87,20 +195,24 @@ def kill_group(process):
 
 
 class Runner:
-    def __init__(self, root, runtime, code, states, approved):
-        self.root, self.runtime, self.code, self.states, self.approved = root, runtime, code, states, approved
+    def __init__(self, root, runtime, codes, pins, states, approved, spec):
+        self.root, self.runtime, self.codes, self.pins = root, runtime, codes, pins
+        self.states, self.approved, self.spec = states, approved, spec
 
     def unchanged(self):
         path, pinning = interpreter()
         need(path == self.runtime and pinning == self.approved["interpreter_sha256"],
              "local interpreter differs from the approved run")
-        entry(self.code, self.approved["entry_sha256"])
+        for name, code in self.codes.items():
+            entry(code, self.pins[name])
 
     def apply(self, role, payload):
         need(role in self.states, "invalid local app role")
         token(payload)
         self.unchanged()
-        argv = [self.runtime, "-I", "-B", "-S", "-X", "utf8", self.code, role, self.states[role], payload]
+        code = self.codes[role] if role in self.codes else self.codes["shared"]
+        argv = [self.runtime, "-I", "-B", "-S", "-X", "utf8", code,
+                *operands(self.spec, role, self.states[role], payload)]
         env = {"PATH": "", "HOME": str(self.root), "TMPDIR": str(self.root), "LC_ALL": "C"}
         with subprocess.Popen(argv, cwd=self.states[role].parent, env=env,
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -122,19 +234,46 @@ class Runner:
         return code
 
 
-@contextmanager
-def trial(args, task, paths, profile):
-    from .readback import snapshot
+class ApprovedInputs(NamedTuple):
+    runtime: Path
+    mapped: dict | None
+    invocation_path: Path | None
+    original: dict[str, Path]
+    pins: dict[str, str]
+    programs: dict[str, bytes]
+
+
+def preflight(args, task):
+    """Bind all trusted execution inputs without opening any application state."""
     pinned = task["runner"]
-    scope(pinned)
-    program = entry(args.trusted_app, pinned["entry_sha256"])
+    split = pinned["kind"] == SPLIT_KIND
+    profiled = pinned["kind"] in (PROFILE_KIND, SPLIT_KIND)
+    scope(pinned, profiled)
+    invocation_path = getattr(args, "invocation_profile", None)
+    need((invocation_path is not None) == profiled,
+         "supply an invocation profile only for its separately approved profiled run")
+    mapped = invocation(invocation_path, pinned["invocation_sha256"]) if profiled else None
+    original = source_paths(args, split)
+    pins = pinned["entry_sha256"] if split else {"shared": pinned["entry_sha256"]}
+    programs = {name: entry(path, pins[name]) for name, path in original.items()}
     require_streams(task["broker"]["streams"])
     runtime, runtime_pin = interpreter()
     need(runtime_pin == pinned["interpreter_sha256"], "local interpreter differs from the approved run")
+    return ApprovedInputs(runtime, mapped, invocation_path, original, pins, programs)
+
+
+@contextmanager
+def trial(inputs, task, paths, profile):
+    from .readback import snapshot
+    pinned = task["runner"]
+    runtime, mapped, invocation_path, original, pins, programs = inputs
+    split = pinned["kind"] == SPLIT_KIND
     with tempfile.TemporaryDirectory(prefix="rollout-host-app-") as tmp:
         root = Path(tmp).resolve(strict=True)
-        program_copy = root/"approved.py"
-        save(program_copy, program)
+        codes = {}
+        for name, program in programs.items():
+            codes[name] = root/("approved-" + name + ".py" if split else "approved.py")
+            save(codes[name], program)
         states = {}
         for role, path in paths.items():
             spec = profile[role]["read"]
@@ -146,10 +285,13 @@ def trial(args, task, paths, profile):
                       "json-field": ".json", "text": ".txt"}[spec["kind"]]
             states[role] = parent/("state" + suffix)
             save(states[role], raw)
-        runner = Runner(root, runtime, program_copy, states, pinned)
+        runner = Runner(root, runtime, codes, pins, states, pinned, mapped)
         yield runner
         runner.unchanged()
-        entry(args.trusted_app, pinned["entry_sha256"])
+        if invocation_path is not None:
+            invocation(invocation_path, pinned["invocation_sha256"])
+        for name, path in original.items():
+            entry(path, pins[name])
         for role, path in paths.items():
             actual = snapshot(path, profile[role]["read"]["kind"].startswith("sqlite-"))
             need(digest(actual) == task["policy"][role]["baseline"], "approved starting file changed during replay")
