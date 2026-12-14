@@ -61,6 +61,45 @@ values and content hashes, not the working repositories, database files,
 credentials or QNX images. The host rerun applies the same captured bytes;
 it does not reproduce the original file hashes or attest a record's author.
 
+## Find the reader shape without exposing saved values
+
+If you do not know a field or table name, inspect only the closed synthetic
+lab copies you explicitly name:
+
+~~~sh
+python3 rollback.py inspect-shared-app --station-state board.json --audit-state ledger.sqlite
+~~~
+
+Use either state flag or both. The command lists bounded JSON string-field
+paths, a station text shape, or ordinary SQLite tables and columns with a
+possible single `INTEGER PRIMARY KEY` order column. SQL row values, JSON
+values, and text contents are not printed. It writes no state copies, runs no
+app, and reports schema hints, not a new job or starting/expected values.
+SQLite declared types are hints, not evidence of the stored row type or count.
+Complex objects, arrays, unsupported identifier names and live SQLite/WAL
+files are not an invitation to widen the reader. Use an approved closed export
+or the manual observation exchange for incompatible inputs.
+
+Need to confirm the broker handoff first? Use the **source export directory**
+from the original capture, the **trial directory** for the exact requested
+plan, and the three **independently saved hashes**: source receipt, reviewed run,
+and captured result. Take the hashes from the capture operator or preserved
+approval, not from files extracted from the bundle you are checking. The
+[shared broker guide](shared-topic.md#run-your-own-release-check) shows where
+they come from. You can check the archived broker inputs alone:
+
+~~~sh
+python3 rollback.py inspect-shared-app --record "$record" --trial "$trial" \
+  --plan "$plan" --receipt "$SOURCE_SHA256" --run "$RUN_SHA256" --result "$RESULT_SHA256"
+~~~
+
+Or add the state flags to that command to verify the broker before opening
+the copies. Supply all six broker arguments together. A HOLD on the exact
+plan does not inspect state or switch to a different plan. On a mismatch,
+recheck the original handoff or run `check-shared` with those same arguments
+for details. This is still an independent approval, not auto-approval of a
+recording.
+
 ## Rehearse a supported app with one job file
 
 Bring one already trusted standalone Python CLI (or two: one per role), two
@@ -130,8 +169,11 @@ broker or application effect held, and **3** is a stop for incomplete or
 unverifiable inputs. If a prepared folder already has a capture, prepare a new
 session instead of overwriting it. For a second opinion, preserve the original
 broker pins, **approval/request.json**, **receipt-pins.json**, and the two
-**readbacks**; use **check-shared-app** below with the separately saved hashes.
-It does not need the job, Python app source or working state.
+**readbacks**. After a completed pass or app-effect HOLD, the terminal prints
+those locations and an offline **check-shared-app** command. Set `record` and
+`trial` to the original broker evidence directories before running it. It does
+not need the job, Python app source or working state. A broker HOLD or
+incomplete STOP does not produce complete app receipts or this command.
 
 This is a file-only rehearsal on an isolated POSIX host using recorded QNX
 broker deliveries. It does not supervise live services or run native QNX

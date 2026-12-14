@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+import shlex
 import sqlite3
 import subprocess
 import sys
@@ -88,22 +89,22 @@ class Guided(unittest.TestCase):
                 "--trial",ROOT/"evidence/checkpoint"/trial,"--plan","session-journal",
                 "--run",run,"--result",result]
 
-    def cli(self, mode, *args, trial="empty", guard=None):
+    def cli(self, mode, *args, trial="empty", guard=None, human=False):
         front = [sys.executable,"-BS"]
         if guard is not None:
             front += ["-c",GUARD,*[str(x) for x in guard]]
-        p = subprocess.run([*front,str(ROOT/"rollback.py"),mode,*map(str,self.broker(trial)+list(args)),"--json"],
+        p = subprocess.run([*front,str(ROOT/"rollback.py"),mode,*map(str,self.broker(trial)+list(args)),*([] if human else ["--json"])],
                            capture_output=True,text=True,stdin=subprocess.DEVNULL,timeout=20)
         self.assertNotIn("AssertionError: audit:",p.stderr)
-        return p.returncode,json.loads(p.stdout),p.stderr
+        return p.returncode,p.stdout if human else json.loads(p.stdout),p.stderr
 
-    def flow(self, *extra, trial="empty", guard=None, source=None):
+    def flow(self, *extra, trial="empty", guard=None, source=None, human=False):
         args = ["--job",self.jobfile,"--session",self.session,"--station-state",self.station,"--audit-state",self.audit]
         if source is None:
             args += ["--trusted-app",self.app]
         else:
             args += source
-        return self.cli("rehearse-shared-app",*args,*extra,trial=trial,guard=guard)
+        return self.cli("rehearse-shared-app",*args,*extra,trial=trial,guard=guard,human=human)
 
     def prep(self, **kwargs):
         rc,out,err=self.flow("--prepare",guard=("",""),**kwargs)
@@ -188,6 +189,45 @@ class Guided(unittest.TestCase):
         self.assertEqual(rc,3,out)
         self.assertIn("wrong starting app state",out["error"])
         self.assertFalse((self.session/"readbacks").exists())
+
+
+    def test_completed_text_results_show_offline_evidence_only(self):
+        for planned, starting, wanted in ((0, "initial", "PASS"), (2, "frozen", "HOLD")):
+            with self.subTest(outcome=wanted):
+                self.session = self.folder / ("session " + wanted)
+                self.station.write_text(starting)
+                self.job["station"]["before"] = starting
+                self.save_job()
+                run = self.prep()
+                rc,out,err = self.flow("--approve-app-run",run,human=True)
+                self.assertEqual(rc,planned,(out,err))
+                self.assertIn("Saved receipt pins:",out)
+                self.assertIn(str(self.session/"readbacks"),out)
+                self.assertIn("check-shared-app",out)
+                self.assertIn('session=',out)
+                for private in (self.app, self.station, self.audit, self.jobfile):
+                    self.assertNotIn(str(private),out)
+
+                # Feed the displayed command the original broker paths.
+                # The session with spaces also verifies its shell quoting.
+                first = out.index("session=")
+                command = out[first:]
+                prereq = ['record=' + shlex.quote(str(ROOT/"evidence/checkpoint/source")),
+                          'trial=' + shlex.quote(str(ROOT/"evidence/checkpoint/empty"))]
+                child = subprocess.run(["/bin/sh","-c","\n".join(prereq+[command])], cwd=ROOT,
+                                       stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=20)
+                self.assertEqual(child.returncode,planned,child.stderr)
+
+    def test_refused_text_results_do_not_claim_saved_receipts(self):
+        rc,out,err = self.flow("--prepare",trial="pending",human=True,guard=(self.station,self.audit))
+        self.assertEqual(rc,2,(out,err))
+        self.assertFalse(self.session.exists())
+        self.assertNotIn("Saved receipt pins",out)
+        self.prep()
+        rc,out,err = self.flow("--approve-app-run","0"*64,human=True,guard=(self.station,self.audit))
+        self.assertEqual(rc,3,(out,err))
+        self.assertNotIn("check-shared-app",out+err)
+        self.assertFalse((self.session/"receipt-pins.json").exists())
 
 
 if __name__ == "__main__":

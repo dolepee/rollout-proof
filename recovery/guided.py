@@ -2,6 +2,7 @@
 from argparse import Namespace
 import json
 from pathlib import Path
+import shlex
 import tempfile
 
 from . import hostapp, readback, shared, shared_app
@@ -96,7 +97,32 @@ def approved_run(args, broker, observe, invoke):
     # This verifies the two records we just obtained. The file contains pins,
     # not a verdict or approval, and can travel with the records for offline review.
     save(pins_path, shared.canonical(dict(app_run=app_run, receipts=recorded["receipts"])))
-    return shared_app.verify(Namespace(**vars(args), app_request=request, app_run=app_run, **checks))
+    status = shared_app.verify(Namespace(**vars(args), app_request=request, app_run=app_run, **checks))
+    if not args.json and status in (0, 2):
+        offline_instructions(args, app_run, recorded["receipts"])
+    return status
+
+
+def offline_instructions(args, app_run, receipts):
+    session = str(args.session)
+    print("Saved approval:", json.dumps(str(args.session / "approval/request.json")))
+    print("Saved readbacks:", json.dumps(str(args.session / "readbacks")))
+    print("Saved receipt pins:", json.dumps(str(args.session / "receipt-pins.json")))
+    print("For offline verification, keep your original broker pins and set record and trial")
+    print("to the separately approved source and trial directories. No app or job is needed.")
+    if session.isascii() and session.isprintable():
+        print("session=" + shlex.quote(session))
+    else:
+        print("Set session to the saved evidence folder shown above.")
+    lines = (
+        'python3 rollback.py check-shared-app --record="$record" --trial="$trial"',
+        "  --plan " + args.plan + " --receipt " + args.receipt,
+        "  --run " + args.run + " --result " + args.result,
+        '  --app-request="$session/approval/request.json" --app-run ' + app_run,
+        '  --station="$session/readbacks/station.json" --station-receipt ' + receipts["station"],
+        '  --audit="$session/readbacks/audit.json" --audit-receipt ' + receipts["audit"],
+    )
+    print((" " + chr(92) + "\n").join(lines))
 
 
 def rehearse(args):
