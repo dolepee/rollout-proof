@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from recovery.contract import PLANS, need, parse, policy, read
-from recovery import effect, gate, guided, handoff, imported, publisher, readback, shared, shared_app
+from recovery import effect, gate, guided, handoff, imported, inspection, publisher, readback, shared, shared_app
 from recovery.engine import capture, verify
 
 ROOT = Path(__file__).resolve().parent
@@ -156,6 +156,14 @@ def arguments():
                 cmd.add_argument("--" + name.replace("_","-"), type=Path, required=True)
             for name in ("app_run", "station_receipt", "audit_receipt"):
                 cmd.add_argument("--" + name.replace("_","-"), required=True)
+    cmd = sub.add_parser("inspect-shared-app", allow_abbrev=False,
+                         help="show closed-state schema hints and optionally verify approved broker evidence")
+    for name in ("station-state", "audit-state", "record", "trial"):
+        cmd.add_argument("--" + name, type=Path)
+    cmd.add_argument("--plan", choices=shared.PLANS)
+    for name in ("receipt", "run", "result"):
+        cmd.add_argument("--" + name, help="independently saved broker SHA256")
+    cmd.add_argument("--json", action="store_true")
     cmd = sub.add_parser("rehearse-shared-app", help="prepare or run an explicitly approved local app rehearsal",
                          allow_abbrev=False)
     for name in ("record", "trial", "job", "session", "station-state", "audit-state"):
@@ -267,6 +275,8 @@ def report(args, contract, rows, selected):
 def main():
     args = arguments()
     try:
+        if args.mode == "inspect-shared-app":
+            return inspection.run(args)
         if args.mode == "rehearse-shared-app":
             return guided.rehearse(args)
         if args.mode == "shared-app-plan":
