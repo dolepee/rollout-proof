@@ -96,7 +96,29 @@ python3 rollback.py inspect-shared-app --record "$record" --trial "$trial" \
   --plan "$plan" --receipt "$SOURCE_SHA256" --run "$RUN_SHA256" --result "$RESULT_SHA256"
 ~~~
 
-Or add the state flags to that command to verify the broker before opening
+### Try the qualifying broker inputs from this checkout
+
+Run this on the **host**, from the repository root. It only verifies the
+bundle already described above; Python 3.10+ is enough. It opens no app state,
+starts no app or QNX guest, and does not create an approval:
+
+~~~sh
+python3 rollback.py inspect-shared-app \
+  --record evidence/shared-app/source --trial evidence/shared-app/broker \
+  --plan journal-new-station \
+  --receipt cad8492d251af6bb11ddf97ca42bde33cb276782c6c550694eb1ec67481b96b1 \
+  --run 3a5e956ebf88946714e01df006a049bb2307752ccbca8f6f2a6685d3e5d9a15f \
+  --result 98562410391c0080f6b82a4709e99c2a5b132d0efc9df1b39a0aa7567056e8c7
+~~~
+
+Expect **Verified broker evidence for the exact requested plan:
+journal-new-station** and exit 0. These six inputs are pinned to the public
+example used by [the saved app checks](../examples/shared/readbacks.py). They
+do not approve your own files or any app execution. For your own rehearsal,
+use the same arguments with the separately saved values from the owner of
+your recording.
+
+For your own recording, add the state flags to verify the broker before opening
 the copies. Supply all six broker arguments together. A HOLD on the exact
 plan does not inspect state or switch to a different plan. On a mismatch,
 recheck the original handoff or run `check-shared` with those same arguments

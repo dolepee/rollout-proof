@@ -6,7 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .contract import NEW, OLD, PLANS, choose, digest, encoded, exact, inputs, judge, need, parse, pin, read
+from .contract import (NEW, OLD, PLANS, choose, digest, encoded, exact, inputs, judge,
+                       need, parse, pin, read, require_evidence_entries)
 from .guest import Capture, boot_guest
 
 FIXED = ("request.json", "writer.json", "journal.jsonl", "serial.jsonl")
@@ -148,8 +149,7 @@ def workflow(q, directory, p, request, w, inventory, raw_ledger=None):
 
 def files(directory, p):
     names = list(FIXED) + (["inventory.json"] if p["inventory_sha256"] else [])
-    need(directory.is_dir() and not directory.is_symlink(), "missing capture directory")
-    need(set(x.name for x in directory.iterdir()) == set(names), "incomplete or unexpected receipt files")
+    require_evidence_entries(directory, names, "Capture evidence directory")
     return {name: read(directory / name, 1000000 if name == "serial.jsonl" else 65536) for name in names}
 
 

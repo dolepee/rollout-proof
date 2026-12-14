@@ -9,7 +9,7 @@ import tempfile
 from types import SimpleNamespace
 
 from . import imported, publisher, returning
-from .contract import digest, encoded, exact, need, parse, pin, read
+from .contract import digest, encoded, exact, need, parse, pin, read, require_evidence_entries
 from .engine import identity, save
 from .guest import check_host
 
@@ -78,8 +78,13 @@ def run(args):
     need(len(os.fsencode(socket_path)) < 100 and os.pathsep not in str(socket_path),
          "choose a shorter output path without the Python path separator")
     app = read(args.app, 1024*1024)
-    wheel = read(lab/"paho.whl", 256*1024)
-    need(digest(wheel) == PAHO, "wrong Paho 2.1.0 wheel")
+    try:
+        wheel = read(lab/"paho.whl", 256*1024)
+    except (ValueError, OSError):
+        raise ValueError("missing or invalid Paho wheel: prepare paho.whl under --lab "
+                         "(default build/paho.whl); see docs/observed-publisher.md, step 2. "
+                         "Offline check-gate does not need a wheel.") from None
+    need(digest(wheel) == PAHO, "wrong Paho 2.1.0 wheel SHA256; see docs/observed-publisher.md, step 2")
     data = publisher.preflight(source)
     profile, policy, target = publisher.validate(data)
     client = None
@@ -145,13 +150,9 @@ def run(args):
 
 def verify(directory, expected, plan):
     need(plan in PLANS, "choose an explicit recovery plan")
-    need(directory.is_dir() and not directory.is_symlink() and
-         {p.name for p in directory.iterdir()} == {"gate.json", "export", "trial"},
-         "missing or unexpected files in the gate directory")
+    require_evidence_entries(directory, {"gate.json", "export", "trial"}, "Gate evidence directory")
     export = directory/"export"
-    need(export.is_dir() and not export.is_symlink() and
-         {p.name for p in export.iterdir()} == {"source", *publisher.EXPORTS},
-         "incomplete or unexpected source export")
+    require_evidence_entries(export, {"source", *publisher.EXPORTS}, "Gate source export")
     raw = read(directory/"gate.json")
     need(pin(expected) and digest(raw) == expected, "wrong gate receipt; use the separately saved SHA256")
     record = parse(raw)

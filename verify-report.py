@@ -536,6 +536,11 @@ def main():
             args.html.write_text(render(reports, mqtt_recovery=recovery, rt_moms=rt_moms), encoding="utf-8")
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f"FAIL: {error}\n")
+    provenance = next((report["provenance"] for report in reports.values()
+                       if "provenance" in report), None)
+    if provenance is not None:
+        print("Evidence source commit:", provenance["source_commit"],
+              "(recorded checker; not a check of the current Git HEAD)")
     print("PASS: one QNX checker verified parcel routing and found two spooler upgrade orders.")
     print("PASS: all six spooler rollback orders were ruled out. Explicit replay reproduced the retained-record failure.")
     print("PASS: skipped orders cite native failures on the same ordered prefix.")

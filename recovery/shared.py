@@ -389,6 +389,20 @@ def matrix(q, task, run, source, raw_checkpoint=None):
     return dict(backup_sha256=backup, initial_queues=dict(station=queues[0], audit=queues[1]), observations=rows)
 
 
+def audit_difference(expected, observed):
+    """Compare observed positions, not identities of individual publishes."""
+    for index, (wanted, actual) in enumerate(zip(expected, observed), 1):
+        if wanted != actual:
+            return f"entry #{index}: expected {json.dumps(wanted)}, observed {json.dumps(actual)}"
+    if len(observed) < len(expected):
+        index = len(observed)
+        return f"entry #{index + 1}: missing expected {json.dumps(expected[index])}"
+    if len(observed) > len(expected):
+        index = len(expected)
+        return f"entry #{index + 1}: unexpected extra {json.dumps(observed[index])}"
+    return None
+
+
 def report(args, task, source, facts, *, fresh_capture=False):
     rows = facts["observations"]
     qualified = [name for name in PLANS if name in rows and not rows[name]["errors"]]
@@ -427,6 +441,20 @@ def report(args, task, source, facts, *, fresh_capture=False):
         row = rows[name]
         print(" ", name, "|", "HOLD" if row["errors"] else "met both obligations",
               "| station:", json.dumps(row["station"]), "| audit:", json.dumps(row["audit"]))
+        if name == task["plan"]:
+            required = source.desired["required"]
+            retained = row["retained"]
+            count = sum(topic in retained and retained[topic] == wanted for topic, wanted in required.items())
+            print(f"    Retained requirements met: {count}/{len(required)}")
+            expected = source.expected_audit if source.backlog else task["audit"]["history"]
+            delivered = row["audit"]
+            print(f"    Audit deliveries observed: {len(delivered)}/{len(expected)} expected "
+                  "(application saves not checked)")
+            difference = audit_difference(expected, delivered)
+            if difference:
+                print("    First audit difference at " + difference)
+            else:
+                print("    Audit history matches the expected order.")
         for problem in row["errors"].values():
             print("   ", problem)
         if not row["station_resumed"]:

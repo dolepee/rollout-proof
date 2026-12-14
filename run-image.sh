@@ -25,7 +25,10 @@ case "$#:$mode" in
         ;;
     *) usage ;;
 esac
-cd "$1"
+if ! cd -- "$1" 2>/dev/null || [[ ! -f ifs.bin || ! -f disk-qemu || ! -f disk-qemu.vmdk ]]; then
+    printf '%s\n' 'No usable QNX image here. Build it first with bash build-image.sh using an entitled QNX SDP, or pass a directory containing all three files: ifs.bin, disk-qemu, and disk-qemu.vmdk. See README: Build and run the earlier native suite in QEMU.' >&2
+    exit 1
+fi
 
 qemu="${ROLLOUT_QEMU:-qemu-system-x86_64}"
 timeout_seconds="${ROLLOUT_QEMU_TIMEOUT_SECONDS:-360}"

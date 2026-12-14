@@ -35,6 +35,32 @@ def executable(path, text):
 
 
 class ImageRunner(unittest.TestCase):
+    def test_missing_or_unbuilt_image_stops_before_qemu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            unbuilt = root/"unbuilt"
+            unbuilt.mkdir()
+            incomplete = root/"missing-backing-file"
+            incomplete.mkdir()
+            for image_file in ("ifs.bin", "disk-qemu.vmdk"):
+                (incomplete/image_file).write_text("fixture for stub only")
+            emulator = root/"emulator-stub"
+            marker = root/"emulator-was-called"
+            executable(emulator, '#!/bin/sh\nprintf called > "$EMULATOR_MARKER"\n')
+            for image in (root/"missing", unbuilt, incomplete):
+                with self.subTest(image=image.name):
+                    r = subprocess.run(["bash", str(ROOT/"run-image.sh"), str(image)],
+                                       cwd=root, capture_output=True, text=True, timeout=4,
+                                       env=dict(os.environ, ROLLOUT_QEMU=str(emulator),
+                                                EMULATOR_MARKER=str(marker)))
+                    self.assertEqual(r.returncode, 1, (r.stdout, r.stderr))
+                    self.assertIn("Build it first with bash build-image.sh", r.stderr)
+                    self.assertIn("ifs.bin, disk-qemu, and disk-qemu.vmdk", r.stderr)
+                    self.assertNotIn("No such file or directory", r.stderr)
+                    self.assertFalse(marker.exists())
+                    self.assertFalse((image/".rollout-run").exists())
+                    self.assertEqual(list(image.glob("failed-run.*")), [])
+
     def test_all_runner_modes_disable_the_guest_nic_once(self):
         modes = (
             ("standard", None, "ROLLOUT_QEMU_STATUS", ["--require-reviewed", "--require-provenance"]),
@@ -47,6 +73,8 @@ class ImageRunner(unittest.TestCase):
                 work = Path(tmp).resolve()
                 inbox = work/"image"
                 inbox.mkdir()
+                for image_file in ("ifs.bin", "disk-qemu", "disk-qemu.vmdk"):
+                    (inbox/image_file).write_text("fixture for stub only")
                 bin_dir = work/"bin"
                 bin_dir.mkdir()
                 suite = work/"synthetic-suite.txt"
