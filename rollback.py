@@ -135,12 +135,14 @@ def arguments():
             group = cmd.add_mutually_exclusive_group(required=True)
             group.add_argument("--policy", type=Path, help="independently supplied observer policy")
             group.add_argument("--readback-profile", type=Path, help="bounded stock reader and expected state")
+            cmd.add_argument("--trusted-app-sha256", help="separately approved local entry point hash")
             cmd.add_argument("--out", type=Path, required=True)
         elif mode == "capture-shared-app":
             for name in ("app-request", "readback-profile", "out"):
                 cmd.add_argument("--" + name, type=Path, required=True)
             cmd.add_argument("--app-run", required=True)
         if mode in ("shared-app-plan", "capture-shared-app"):
+            cmd.add_argument("--trusted-app", type=Path, help="explicitly trusted standalone lab Python CLI")
             cmd.add_argument("--station-state", type=Path, required=mode == "capture-shared-app")
             cmd.add_argument("--audit-state", type=Path, required=mode == "capture-shared-app")
         else:

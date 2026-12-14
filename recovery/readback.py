@@ -3,6 +3,7 @@
 This module observes private lab snapshots only. It neither launches an app
 nor passes data to an app. No command, program or SQL comes from a profile.
 """
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import re
@@ -189,16 +190,9 @@ def prepare_policy(args):
     return policy
 
 
-def capture(args):
-    broker, blocked = shared_app.context(args)
-    if blocked:
-        return shared_app.report(args, broker, 2, {"broker": "requested broker plan held; no observations captured"})
-    task = shared_app.pinned(args.app_request, args.app_run)
-    shared_app.scope(task)
-    need(task["broker"] == broker, "application request belongs to a different broker plan, receipt or checkpoint")
-    profile, paths = profile_and_paths(args)
+def initial(task, run, profile, paths):
     samples = {}
-    steps = {role: shared_app.checkpoints(task, args.app_run, role) for role in shared_app.ROLES}
+    steps = {role: shared_app.checkpoints(task, run, role) for role in shared_app.ROLES}
     for role in shared_app.ROLES:
         cfg, policy = profile[role], task["policy"][role]
         need(identity(role, cfg) == policy["observer"] and cfg["baseline"] == policy["baseline"]
@@ -209,29 +203,63 @@ def capture(args):
         need(first["snapshot"] == policy["baseline"] and first["value"] == policy["before"],
              "wrong starting app state; do not reuse a completed app state as the baseline")
         samples[role] = [dict(step=steps[role][0]["step"], **first)]
+    return samples, steps
+
+
+def observe(task, run, profile, paths, prepared, runner=None):
+    samples, steps = prepared
+    print(("LOCAL LAB REPLAY | trusted CLI on disposable host state copies" if runner else
+           "READ ONLY | this tool does not start either app or send any update"), file=sys.stderr, flush=True)
+    for role in shared_app.ROLES:
+        for n, step in enumerate(steps[role][1:-1], 1):
+            print("%s commit %d: %s" % (role, n, json_quote(step["payload"])), file=sys.stderr, flush=True)
+            extra = {}
+            if runner:
+                extra["exit_status"] = runner.apply(role, step["payload"])
+            else:
+                print("Apply that recorded payload using the existing lab app. Close its state, then type OBSERVE:",
+                      file=sys.stderr, flush=True)
+                try:
+                    answer = input()
+                except (EOFError, KeyboardInterrupt):
+                    raise ValueError("app observations incomplete") from None
+                need(answer == "OBSERVE", "app observation not confirmed")
+            samples[role].append(dict(step=step["step"], **sample(paths[role], role, profile[role]["read"]), **extra))
+    records = {}
+    for role in shared_app.ROLES:
+        samples[role].append(dict(step=steps[role][-1]["step"], **sample(paths[role], role, profile[role]["read"])))
+        records[role] = dict(schema=task["schema"], run=run, role=role,
+                             observer=task["policy"][role]["observer"], samples=samples[role])
+        shared_app.assess(task, run, role, records[role])
+    return records
+
+
+def capture(args):
+    broker, blocked = shared_app.context(args)
+    if blocked:
+        return shared_app.report(args, broker, 2, {"broker": "requested broker plan held; no observations captured"})
+    task = shared_app.pinned(args.app_request, args.app_run)
+    shared_app.scope(task)
+    need(task["broker"] == broker, "application request belongs to a different broker plan, receipt or checkpoint")
+    unattended = task["schema"] == shared_app.LOCAL_SCHEMA
+    need((getattr(args, "trusted_app", None) is not None) == unattended,
+         "supply the trusted local entry point only for its separately approved unattended run")
+    profile, paths = profile_and_paths(args)
     root = args.out
     need(all(not root.resolve().is_relative_to(p.resolve()) for p in
              (args.trial, args.record, args.app_request.parent)),
          "keep observations outside the approved app, source and broker records")
-    root.mkdir(mode=0o700, parents=True, exist_ok=False)
-    print("READ ONLY | this tool does not start either app or send any update", file=sys.stderr, flush=True)
-    for role in shared_app.ROLES:
-        for n, step in enumerate(steps[role][1:-1], 1):
-            print("%s commit %d: %s" % (role, n, json_quote(step["payload"])), file=sys.stderr, flush=True)
-            print("Apply that recorded payload using the existing lab app. Close its state, then type OBSERVE:",
-                  file=sys.stderr, flush=True)
-            try:
-                answer = input()
-            except (EOFError, KeyboardInterrupt):
-                raise ValueError("app observations incomplete") from None
-            need(answer == "OBSERVE", "app observation not confirmed")
-            samples[role].append(dict(step=step["step"], **sample(paths[role], role, profile[role]["read"])))
-    records = {}
-    for role in shared_app.ROLES:
-        samples[role].append(dict(step=steps[role][-1]["step"], **sample(paths[role], role, profile[role]["read"])))
-        records[role] = dict(schema=shared_app.SCHEMA, run=args.app_run, role=role,
-                             observer=task["policy"][role]["observer"], samples=samples[role])
-        shared_app.assess(task, args.app_run, role, records[role])
+    approved_baseline = initial(task, args.app_run, profile, paths)
+    if unattended:
+        from .hostapp import trial
+        session = trial(args, task, paths, profile)
+    else:
+        session = nullcontext()
+    with session as runner:
+        active = runner.states if runner else paths
+        prepared = initial(task, args.app_run, profile, active) if runner else approved_baseline
+        root.mkdir(mode=0o700, parents=True, exist_ok=False)
+        records = observe(task, args.app_run, profile, active, prepared, runner)
     need(profile_and_paths(args) == (profile, paths) and shared_app.pinned(args.app_request, args.app_run) == task,
          "profile or application approval changed during observation")
     final_broker, held = shared_app.context(args)
@@ -242,7 +270,10 @@ def capture(args):
         save(root/(role + ".json"), raw)
         receipts[role] = digest(raw)
     if args.json:
-        print(json_quote(dict(recorded=True, app_run=args.app_run, receipts=receipts, deployment=False)))
+        result = dict(recorded=True, app_run=args.app_run, receipts=receipts, deployment=False)
+        if unattended:
+            result["host_runner"] = task["runner"]
+        print(json_quote(result))
     else:
         print("RECORDED ONLY | run check-shared-app for the decision")
         for role in shared_app.ROLES:
