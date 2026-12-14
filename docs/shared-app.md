@@ -169,9 +169,13 @@ session. A broker hold is returned even if no job or app exists.
 
 Exit **0** qualifies the requested plan only in this rehearsal, **2** means a
 broker or application effect held, and **3** is a stop for incomplete or
-unverifiable inputs. If a prepared folder already has a capture, prepare a new
-session instead of overwriting it. For a second opinion, preserve the original
-broker pins, **approval/request.json**, **receipt-pins.json**, and the two
+unverifiable inputs. Once a session has a readback folder or receipt pins,
+leave that folder untouched, even if the app stopped before sealing receipts.
+To try again, run **--prepare** with a fresh **--session** and approve the new
+run. If a host command times out, check that the reported role completes
+synchronously before trying again. An existing receipt file is not a verdict.
+For a second opinion, preserve
+the original broker pins, **approval/request.json**, **receipt-pins.json**, and the two
 **readbacks**. After a completed pass or app-effect HOLD, the terminal prints
 those locations and an offline **check-shared-app** command. Set `record` and
 `trial` to the original broker evidence directories before running it. It does

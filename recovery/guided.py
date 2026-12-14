@@ -3,6 +3,7 @@ from argparse import Namespace
 import json
 from pathlib import Path
 import shlex
+import stat
 import tempfile
 
 from . import hostapp, readback, shared, shared_app
@@ -58,6 +59,24 @@ def prepared(args, broker, observe, invoke):
     return 0
 
 
+def require_unused_capture(read_dir, pins_path):
+    """Refuse every existing capture path without reading or removing its contents."""
+    def mode(path):
+        try:
+            return path.lstat().st_mode
+        except FileNotFoundError:
+            return 0
+
+    read_mode, pins_mode = mode(read_dir), mode(pins_path)
+    if not read_mode and not pins_mode:
+        return
+    recovery = "leave this folder unchanged, run --prepare with a fresh --session, then approve the new run"
+    if stat.S_ISDIR(read_mode) and stat.S_ISREG(pins_mode) and all(
+            stat.S_ISREG(mode(read_dir/(role + ".json"))) for role in shared_app.ROLES):
+        raise ValueError("readback files and receipt pins are already present; retry does not verify them; " + recovery)
+    raise ValueError("this session has unsealed or partial evidence; " + recovery)
+
+
 def approved_run(args, broker, observe, invoke):
     request = args.session/"approval/request.json"
     app_run = args.approve_app_run
@@ -75,8 +94,7 @@ def approved_run(args, broker, observe, invoke):
         cfg["baseline"] = saved["baseline"]
     read_dir = args.session/"readbacks"
     pins_path = args.session/"receipt-pins.json"
-    need(not read_dir.exists() and not read_dir.is_symlink() and not pins_path.exists() and not pins_path.is_symlink(),
-         "this rehearsal folder already has results; prepare a new run")
+    require_unused_capture(read_dir, pins_path)
 
     # The explicit operator job (not the request or a receipt) supplies the
     # bounded argument profile. Pass its pinned encoding to the ordinary capture.
