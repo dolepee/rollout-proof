@@ -186,6 +186,9 @@ def arguments(argv):
             cmd.add_argument("--checkpoint-facts", type=Path, help="separately declared lab scope and initial queues")
             cmd.add_argument("--audit-prefix", type=Path, help="canonical independent ordered backlog for this approved backup")
             cmd.add_argument("--audit-prefix-pin", help="separately approved audit-prefix SHA256")
+            cmd.add_argument("--dual-pending", action="store_true", help="opt in to two known nonempty queues in an owned lab backup")
+            cmd.add_argument("--replacement-approval", type=Path, help="canonical operator permission for a specific clean replacement ID")
+            cmd.add_argument("--replacement-approval-pin", help="separately approved replacement permission SHA256")
         else:
             cmd.add_argument("--trial", type=Path, required=True)
             cmd.add_argument("--run", required=True, help="independently approved run SHA256")

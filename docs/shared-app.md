@@ -7,15 +7,18 @@ approved source receipt, requested recovery, checkpoint and broker result.
 
 Use either a verified reconstructed lab broker receipt (**qnx-shared/1**) or
 an [operator-owned stopped lab checkpoint receipt](stopped-checkpoint.md#check-both-apps-after-the-owned-backup)
-(**qnx-shared/2**, or **qnx-shared/3** with a separately pinned
-[known audit backlog](stopped-checkpoint.md#preserve-a-known-pending-audit-queue)).
-For the latter, the app check requires the ordered queued prefix as well as the
-new journal in the saved audit ledger. An imported receipt must qualify the exact owner-requested
-plan with both original subscriptions; a held plan never prepares app
-observations. The paired app request also pins the original backup, native
-post-replay checkpoint, starting queues, and identities. The app snapshots
-are approved independently. This proves observed effects of recorded QNX
-deliveries in trusted host rehearsals, not native apps or live consumers.
+(**qnx-shared/2**), one with a separately pinned [known audit backlog](stopped-checkpoint.md#preserve-a-known-pending-audit-queue)
+(**qnx-shared/3**), or the opt-in [two known queues test](stopped-checkpoint.md#check-an-owned-backup-with-two-known-pending-queues)
+(**qnx-shared/4**). Audit-backlog modes require the separately approved ordered
+prefix as well as the new journal in the saved audit ledger. The exact requested
+broker plan must pass; a held plan never opens app state or starts the apps.
+Use independently approved closed app snapshots. For a qualified owned replacement,
+use the replacement station's own snapshot and the original auditor's snapshot.
+The app request binds the specific replacement approval, new and parked identities,
+post-replay checkpoint, parked-queue witness, and actual delivered streams.
+The original station is not asked to apply replacement deliveries. This proves
+observed effects of recorded QNX deliveries in trusted host rehearsals, not
+native apps or live consumers.
 
 ## Reproduce the sample from a clean checkout
 
