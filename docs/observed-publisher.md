@@ -86,6 +86,13 @@ python3 rollback.py gate --publisher build/current/receipt.publisher.json \
   --app examples/publisher/receipt-app.py --plan backup-positive --out build/positive
 ```
 
+With the trusted publisher launched by `gate`, an optional
+`--publisher-timeout-seconds N` sets each publisher connection and shutdown
+wait (1 to 30 seconds). Leave it out for the usual 20-second connection and
+5-second shutdown waits. This flag is not for manually managed `observe`,
+recorded `check-gate`, or the QNX observation window. It does not approve
+inputs or relax the requirements.
+
 1. Compare the starting and required settings, plan, publisher and build hashes against your own records. Type `START` only if correct. This runs **trusted Python code on the host**. The gate waits for the socket, starts the application, checks the broker acknowledgements and restarts the source.
 2. Review the observed changes and frozen contract. For this publisher, the third update must delete `station/banner`. Type `REHEARSE` only if the contract is correct. A missing final acknowledgement, incomplete session or failed client stops before the destination trial.
 3. Read the row for **your requested plan**. Here `station/banner: deleted value returned` means HOLD (exit 2), even though a different plan qualified. Save the printed **Gate receipt SHA256** outside the output directory. Use a new output directory for every attempt.

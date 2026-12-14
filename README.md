@@ -8,7 +8,26 @@ Rollout Proof helps QNX release engineers rehearse a recovery before reconnectin
 
 ## Start here: run a check from this checkout
 
-From this directory, use Python 3.10+; no QNX SDK, guest or network is needed for these two commands:
+With a complete checkout and Python 3.10+, run this first from the source root.
+No QNX SDK, guest, network, or install is needed.
+
+~~~sh
+python3 -BS tools/rollout-proof-setup.py doctor
+~~~
+
+If your prerequisites pass, run the named controls individually:
+
+~~~sh
+python3 -BS tools/rollout-proof-setup.py start --case pass  # exit 0
+python3 -BS tools/rollout-proof-setup.py start --case hold  # exit 2
+python3 -BS tools/rollout-proof-setup.py start --case stop  # exit 3
+~~~
+
+They recheck recordings. The HOLD is a measured failure; the STOP deliberately
+uses an invalid evidence pin. For a local command that runs from another
+directory, [install the optional host launcher](docs/first-hour.md#optional-install-the-local-host-command).
+
+**Direct evidence commands** are still available:
 
 ```sh
 python3 rollback.py example receipt --plan backup-positive  # HOLD, exit 2: the retired banner returned
@@ -164,7 +183,7 @@ python3 verify-report.py evidence/qnx-8.0.0-clean-checkout.txt --require-mqtt --
     --mqtt-recovery evidence/qnx-8.0.0-mqtt-recovery.txt --html rollout-report.html
 ```
 
-This command checks the older capture, both recorded MQTT gate receipts, and the recorded broker recovery. Open `rollout-report.html` in a browser; the standalone report needs no external resources. The committed suite was recorded on November 28, 2026 from `1d21f403c345d2685f3175c2a8f55a128d0a7734`. Its `src/` and `workloads/` files match the reviewed native core at `0e87e623`. The verifier checks the recorded checker digest and workload manifest digests, not whether the recording came from this checkout. Matching source files do not establish a fresh boot or the identity of a newly built binary. The Mosquitto codelab shows how to rebuild the guests and replay the results. [Mosquitto codelab](examples/mqtt/README.md)
+This command checks the older capture, both recorded MQTT gate receipts, and the recorded broker recovery. Open `rollout-report.html` in a browser; the standalone report needs no external resources. The committed suite was recorded on November 28, 2026 from `1d21f403c345d2685f3175c2a8f55a128d0a7734`. The capture's `src/` and `workloads/` files matched the reviewed native core at `0e87e623`. Later adapter setup diagnostics are not part of the recorded build. The verifier checks the recorded checker digest and workload manifest digests, not whether the recording came from this checkout. Matching source files do not establish a fresh boot or the identity of a newly built binary. The Mosquitto codelab shows how to rebuild the guests and replay the results. [Mosquitto codelab](examples/mqtt/README.md)
 
 - **Mosquitto.** Both tested upgrades preserved the retained message. Mosquitto 1.5.5 rejected the format-4 database written by 1.5.6, so both rollback orders were blocked. Restarting 1.5.6 recovered the retained messages accepted before and after the upgrade from the same database.
 - **Live recovery.** The old writer accepted record 5. After the format change, the old reader rejected record 6. The same client recovered all eight IDs after a writer crash. The broken retry duplicated record 7.

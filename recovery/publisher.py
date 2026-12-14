@@ -6,7 +6,7 @@ import secrets
 from . import client, imported
 from .contract import NEW, OLD, digest, encoded, exact, need, parse, pin, read, require_evidence_entries
 from .diagnostics import capture_interruptions
-from .engine import application_writes, describe, identity, journal, save
+from .engine import application_writes, describe, identity, journal, publisher_limit, save
 from .guest import CHANNEL, Capture, boot_guest, check_host
 
 INPUTS = ("writer.json", "requirements.json", "target.json")
@@ -115,7 +115,7 @@ def wire_record(app, event, exchange):
     return encoded(row) + b"\n"
 
 
-def workflow(q, data, origin, launch=None):
+def workflow(q, data, origin, launch=None, publisher_timeout=None):
     app, desired, profile = validate(data)
     req = parse(data["request.json"])
     q.channel(req, "nonce inputs")
@@ -142,7 +142,8 @@ def workflow(q, data, origin, launch=None):
     with q.broker(NEW):
         if "client_id" in app:
             actual, packets, last = client.capture(
-                q, app, desired, origin, anchor, data.get("journal.jsonl"), launch)
+                q, app, desired, origin, anchor, data.get("journal.jsonl"), launch,
+                connect_timeout=publisher_timeout)
         else:
             packets, last = application_writes(q, origin, app, anchor)
             ledger = read(origin/"journal.jsonl", 65536) if q.live else data["journal.jsonl"]
@@ -197,6 +198,10 @@ def show(data, emitted):
 def capture(args, launch=None):
     data = preflight(args)
     need(pin(args.pin) and identity(data) == args.pin, "publisher inputs changed since preflight")
+    timeout = getattr(args, "publisher_timeout_seconds", None)
+    publisher_limit(timeout)
+    need(timeout is None or (launch is not None and "client_id" in parse(data["writer.json"])),
+         "publisher process timeout is only for a launched trusted local publisher")
     args.out.mkdir(mode=0o700, parents=True, exist_ok=False)
     origin = args.out/"source"
     origin.mkdir(mode=0o700)
@@ -205,7 +210,7 @@ def capture(args, launch=None):
         save(origin/name, raw)
     with capture_interruptions(args.out, "native-guest", "publisher-capture"), boot_guest(args.guest) as q:
         try:
-            emitted = workflow(q, data, origin, launch)
+            emitted = workflow(q, data, origin, launch, publisher_timeout=timeout)
         finally:
             save(origin/"serial.jsonl", b"".join(encoded(r) + b"\n" for r in q.records))
     imported.check_guest(args.guest, parse(data["target.json"]))

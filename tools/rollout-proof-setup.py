@@ -6,11 +6,14 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
+import shlex
 import shutil
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+LAUNCHER = "rollout-proof-host"
 DOCTOR_MINIMUM = (3, 10)
 ROOT_FILES = ("rollback.py", "verify-report.py", "report_html.py", "report.css",
               "mqtt_recovery.py", "rt_moms.py", "verify-recovery-choices.py",
@@ -61,14 +64,18 @@ def identity():
             "host_tools_sha256": fingerprint, "identity_scope": "host-tools/1"}
 
 
-def doctor(developer):
-    required = {"Python 3.10+": sys.version_info >= DOCTOR_MINIMUM,
+def host_requirements():
+    return {"Python 3.10+": sys.version_info >= DOCTOR_MINIMUM,
                 "POSIX host": os.name == "posix",
                 "host CLI and recovery package": all((ROOT / n).is_file() for n in
                                                      ("rollback.py", "recovery/__init__.py")),
                 "bundled control evidence": all((ROOT / n).is_dir() for n in
                                                  ("evidence/return/receipt", "evidence/publisher/receipt",
                                                   "evidence/import/receipt"))}
+
+
+def doctor(developer):
+    required = host_requirements()
     if developer:
         try:
             import sqlite3
@@ -93,6 +100,70 @@ def doctor(developer):
     return 0 if all(required.values()) else 1
 
 
+def install(prefix):
+    """Create a single user-owned launcher without replacing existing files."""
+    if os.name != "posix" or sys.version_info < DOCTOR_MINIMUM:
+        print("Install needs a POSIX host and Python 3.10 or newer.", file=sys.stderr)
+        return 1
+    try:
+        chosen = prefix.expanduser()
+        if chosen.is_symlink():
+            raise ValueError("choose an existing real prefix directory, not a symlink")
+        destination = chosen.resolve(strict=True)
+        if destination == ROOT or ROOT in destination.parents:
+            raise ValueError("choose a prefix outside the source checkout")
+        interpreter = Path(sys.executable).absolute()
+        entry = Path(__file__).resolve()
+        if not interpreter.is_file() or not all(host_requirements().values()):
+            raise ValueError("use a complete local checkout and Python; run doctor first")
+        command = (f"#!/bin/sh\nexec {shlex.quote(str(interpreter))} -BS "
+                   f'{shlex.quote(str(entry))} "$@"\n')
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+        parent = os.open(destination, flags)
+        try:
+            info = os.fstat(parent)
+            if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+                raise ValueError("choose a user-owned prefix that is not group- or world-writable")
+            try:
+                os.mkdir("bin", mode=0o700, dir_fd=parent)
+            except FileExistsError:
+                pass
+            binary = os.open("bin", flags, dir_fd=parent)
+            try:
+                info = os.fstat(binary)
+                if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+                    raise ValueError("choose a user-owned bin directory that is not group- or world-writable")
+                # Publish complete bytes atomically. link() refuses any existing
+                # entry (including symlinks), so reinstall never clobbers it.
+                temporary = "." + LAUNCHER + "." + secrets.token_hex(12)
+                fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=binary)
+                try:
+                    with os.fdopen(fd, "wb") as stream:
+                        stream.write(os.fsencode(command))
+                        stream.flush()
+                        os.fchmod(stream.fileno(), 0o700)
+                    os.link(temporary, LAUNCHER, src_dir_fd=binary, dst_dir_fd=binary,
+                            follow_symlinks=False)
+                finally:
+                    os.unlink(temporary, dir_fd=binary)
+            finally:
+                os.close(binary)
+        finally:
+            os.close(parent)
+    except FileExistsError:
+        print(f"Not installed: {LAUNCHER} already exists in the prefix. Nothing overwritten.",
+              file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as exc:
+        print("Not installed:", str(exc), file=sys.stderr)
+        return 1
+    print("Installed:", str(destination / "bin" / LAUNCHER))
+    print("Source:", ROOT)
+    print("Python:", interpreter)
+    print("PATH was not changed.")
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="store_true", help="show revision and scoped content fingerprint")
@@ -105,6 +176,9 @@ def main():
     start.add_argument("--case", choices=CASES, default="pass",
                        help="pass, measured hold, or deliberately stale pin (stop)")
     start.add_argument("--json", action="store_true", help="return the underlying verifier's JSON")
+    installer = commands.add_parser("install", help="install the host command into your explicit local prefix")
+    installer.add_argument("--prefix", type=Path, required=True,
+                           help="an existing directory you own, outside the checkout")
     args = parser.parse_args()
     if args.version or args.command == "version":
         found = identity()
@@ -118,6 +192,8 @@ def main():
         return 0 if found["host_tools_sha256"] else 1
     if args.command == "doctor":
         return doctor(args.developer)
+    if args.command == "install":
+        return install(args.prefix)
     if args.command == "start":
         if sys.version_info < DOCTOR_MINIMUM:
             print("STOP: Python 3.10 or newer is required.", file=sys.stderr)

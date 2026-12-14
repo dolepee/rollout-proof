@@ -8,16 +8,19 @@ Neither exercise authorizes a deployment.
 ## 1. Check a recorded release, about five minutes
 
 Use a complete source checkout or source archive, including `evidence/`.
-From the extracted source root, use Python 3.10 or newer. There is nothing to
-install with pip and no configuration file to create. Run these separately if
-your shell is set to stop on nonzero exits:
+Use Python 3.10 or newer. Start from the source root:
 
 ~~~sh
 python3 -BS tools/rollout-proof-setup.py doctor
-python3 -BS tools/rollout-proof-setup.py --version
-python3 -BS tools/rollout-proof-setup.py start --case pass
-python3 -BS tools/rollout-proof-setup.py start --case hold
-python3 -BS tools/rollout-proof-setup.py start --case stop
+~~~
+
+If your prerequisites pass, run the three controls separately. Two nonzero
+exits are expected; do not chain these commands with `&&`.
+
+~~~sh
+python3 -BS tools/rollout-proof-setup.py start --case pass  # exit 0
+python3 -BS tools/rollout-proof-setup.py start --case hold  # exit 2
+python3 -BS tools/rollout-proof-setup.py start --case stop  # exit 3
 ~~~
 
 | Control | Result | What made the difference |
@@ -30,7 +33,8 @@ Add `--json` after `start` to receive the underlying verifier's JSON unchanged.
 These commands recheck prior captures; they do not boot QNX. Your checkout
 identity is not the source identity of a historical guest run.
 
-`version` reports the exact local Git commit and Git's worktree status when
+Use `python3 -BS tools/rollout-proof-setup.py --version` to see the local
+source identity. `version` reports the exact local Git commit and Git's worktree status when
 available. For an archive without Git metadata or a machine without Git, it
 reports the commit as **unknown**. Its `host-tools/1` SHA256 covers the path
 and bytes of the launcher, the root host verifier/report files and
@@ -38,6 +42,43 @@ and bytes of the launcher, the root host verifier/report files and
 capture, signature, native build or test image. Save your original download or
 release digest separately when you need that identity. Git's clean status does
 not enumerate ignored files. Use `version --json` for structured output.
+
+### Optional: Install the local host command
+
+This adds a **`rollout-proof-host`** command to a directory you choose. It is
+not a published package and does not install the separate native
+`rollout-proof` binary. It downloads nothing, needs no administrator access,
+and does not change your PATH or shell configuration. To try it in a
+disposable prefix, run from the source root:
+
+~~~sh
+prefix=$(mktemp -d)
+python3 -BS tools/rollout-proof-setup.py install --prefix "$prefix"
+
+PATH="$prefix/bin" rollout-proof-host doctor
+PATH="$prefix/bin" rollout-proof-host start --case pass
+~~~
+
+The PATH assignments apply only to those invocations. Once installed you can
+run the command from any working directory. For a persistent install, use an
+existing private directory you own instead of the temporary prefix. You can
+also call `"$prefix/bin/rollout-proof-host"` directly. Installation creates
+only `bin/rollout-proof-host` and, if necessary, `bin/` under the prefix.
+It refuses symlinked install directories, group- or world-writable
+directories, and replacing an existing command.
+
+The launcher points to this source directory and the Python executable path
+used to install it. It does not copy or freeze their contents. Keep both
+locations available; if either moves, remove this launcher and install it
+again from the new source or Python. Its `version` describes the actual
+source it uses, not a fabricated package version. With PATH restricted as
+above, Git is not available, so `version` reports the checkout commit as
+unknown and still prints the scoped host-tools fingerprint. The replayed
+guest build continues to have its own separately recorded identity.
+
+To remove just the command, run `rm -i -- "$prefix/bin/rollout-proof-host"`
+after confirming this is the prefix you selected. Removing it does not change
+the source, Python installation, PATH, or evidence.
 
 ## 2. Try an order contract you can change, about fifteen minutes
 
