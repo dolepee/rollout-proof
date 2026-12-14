@@ -1,0 +1,13 @@
+{
+  "gateway": "terminal-receipts",
+  "release": "guest-r12",
+  "base": 704,
+  "tip": 708,
+  "topic": "station/label/device",
+  "schema": "qnx-shared-station/1",
+  "client_id": "ReceiptWorker",
+  "current": "head-C",
+  "reconnect": "new-clean-allowed",
+  "replacement_id": "ReceiptNew",
+  "old_stays_offline": true
+}

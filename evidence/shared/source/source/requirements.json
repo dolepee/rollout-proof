@@ -1,0 +1,14 @@
+{
+  "schema": "qnx-import/1",
+  "gateway": "terminal-receipts",
+  "release": "guest-r12",
+  "base": 704,
+  "tip": 708,
+  "destination": "2.0.23",
+  "required": {
+    "desk/lang": "en",
+    "station/label/device": "head-C",
+    "station/receipt/translation": "{\"locale\":\"fr_CA\",\"line\":\"Merci de votre visite. Conservez le reçu et vérifiez le numéro du comptoir indiqué sur votre billet avant le départ.\"}",
+    "station/banner": null
+  }
+}

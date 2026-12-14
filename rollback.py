@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from recovery.contract import PLANS, need, parse, policy, read
-from recovery import effect, gate, handoff, imported, publisher
+from recovery import effect, gate, handoff, imported, publisher, shared
 from recovery.engine import capture, verify
 
 ROOT = Path(__file__).resolve().parent
@@ -99,6 +99,24 @@ def arguments():
             cmd.add_argument("--run", required=True)
             cmd.add_argument("--result", required=True)
             cmd.add_argument("--json", action="store_true")
+    for mode, message in (("shared-plan", "pin independent station and audit requirements for one topic"),
+                          ("run-shared", "rehearse recovery plans in an isolated QNX guest"),
+                          ("check-shared", "recompute the shared-topic decision offline")):
+        cmd = sub.add_parser(mode, help=message, allow_abbrev=False)
+        cmd.add_argument("--record", type=Path, required=True, help="verified source publisher export")
+        cmd.add_argument("--receipt", required=True, help="independently saved source receipt SHA256")
+        cmd.add_argument("--plan", choices=shared.PLANS, required=True)
+        cmd.add_argument("--json", action="store_true")
+        if mode == "shared-plan":
+            for name in ("station", "audit", "out"):
+                cmd.add_argument("--" + name, type=Path, required=True)
+        else:
+            cmd.add_argument("--trial", type=Path, required=True)
+            cmd.add_argument("--run", required=True, help="independently approved run SHA256")
+            if mode == "run-shared":
+                cmd.add_argument("--guest", type=Path, required=True)
+            else:
+                cmd.add_argument("--result", required=True, help="independently saved result SHA256")
     source = sub.add_parser("verify-source", help="recompute a publisher export offline")
     source.set_defaults(json=False)
     source.add_argument("--record", type=Path, required=True)
@@ -197,6 +215,12 @@ def report(args, contract, rows, selected):
 def main():
     args = arguments()
     try:
+        if args.mode == "shared-plan":
+            return shared.prepare(args)
+        if args.mode == "run-shared":
+            return shared.capture(args)
+        if args.mode == "check-shared":
+            return shared.verify(args)
         if args.mode == "handoff-plan":
             return handoff.prepare(args)
         if args.mode == "check-handoff":
