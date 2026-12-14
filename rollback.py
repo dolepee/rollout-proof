@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from recovery.contract import PLANS, need, parse, policy, read
-from recovery import effect, gate, handoff, imported, publisher, readback, shared, shared_app
+from recovery import effect, gate, guided, handoff, imported, publisher, readback, shared, shared_app
 from recovery.engine import capture, verify
 
 ROOT = Path(__file__).resolve().parent
@@ -135,7 +135,10 @@ def arguments():
             group = cmd.add_mutually_exclusive_group(required=True)
             group.add_argument("--policy", type=Path, help="independently supplied observer policy")
             group.add_argument("--readback-profile", type=Path, help="bounded stock reader and expected state")
-            cmd.add_argument("--trusted-app-sha256", help="separately approved local entry point hash")
+            cmd.add_argument("--trusted-app-sha256", help="separately approved shared entry point hash")
+            cmd.add_argument("--station-app-sha256", help="separately approved station entry point hash")
+            cmd.add_argument("--audit-app-sha256", help="separately approved audit entry point hash")
+            cmd.add_argument("--invocation-profile-sha256", help="separately approved local argument profile hash")
             cmd.add_argument("--out", type=Path, required=True)
         elif mode == "capture-shared-app":
             for name in ("app-request", "readback-profile", "out"):
@@ -143,6 +146,9 @@ def arguments():
             cmd.add_argument("--app-run", required=True)
         if mode in ("shared-app-plan", "capture-shared-app"):
             cmd.add_argument("--trusted-app", type=Path, help="explicitly trusted standalone lab Python CLI")
+            cmd.add_argument("--station-app", type=Path, help="explicit trusted station-only Python CLI")
+            cmd.add_argument("--audit-app", type=Path, help="explicit trusted audit-only Python CLI")
+            cmd.add_argument("--invocation-profile", type=Path, help="explicit local role-specific argument profile")
             cmd.add_argument("--station-state", type=Path, required=mode == "capture-shared-app")
             cmd.add_argument("--audit-state", type=Path, required=mode == "capture-shared-app")
         else:
@@ -150,6 +156,19 @@ def arguments():
                 cmd.add_argument("--" + name.replace("_","-"), type=Path, required=True)
             for name in ("app_run", "station_receipt", "audit_receipt"):
                 cmd.add_argument("--" + name.replace("_","-"), required=True)
+    cmd = sub.add_parser("rehearse-shared-app", help="prepare or run an explicitly approved local app rehearsal",
+                         allow_abbrev=False)
+    for name in ("record", "trial", "job", "session", "station-state", "audit-state"):
+        cmd.add_argument("--" + name, type=Path, required=True)
+    for name in ("trusted-app", "station-app", "audit-app"):
+        cmd.add_argument("--" + name, type=Path)
+    cmd.add_argument("--plan", choices=shared.PLANS, required=True)
+    for name in ("receipt", "run", "result"):
+        cmd.add_argument("--" + name, required=True)
+    approval = cmd.add_mutually_exclusive_group(required=True)
+    approval.add_argument("--prepare", action="store_true", help="reviewable plan only; never launches an app")
+    approval.add_argument("--approve-app-run", help="exact locally reviewed app run SHA256 from preparation")
+    cmd.add_argument("--json", action="store_true")
     source = sub.add_parser("verify-source", help="recompute a publisher export offline")
     source.set_defaults(json=False)
     source.add_argument("--record", type=Path, required=True)
@@ -248,6 +267,8 @@ def report(args, contract, rows, selected):
 def main():
     args = arguments()
     try:
+        if args.mode == "rehearse-shared-app":
+            return guided.rehearse(args)
         if args.mode == "shared-app-plan":
             return shared_app.prepare(args)
         if args.mode == "capture-shared-app":

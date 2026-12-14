@@ -27,13 +27,15 @@ def identifier(name):
     return '"' + name + '"'
 
 
-def roles(profile):
+def roles(profile, *, require_baseline=True):
     exact(profile, "schema station audit")
     need(profile["schema"] == PROFILE, "unsupported stock readback profile")
     for role in shared_app.ROLES:
         cfg = profile[role]
-        exact(cfg, "read baseline before expected" if role == "station" else "read baseline before")
-        need(pin(cfg["baseline"]), "provide the independently approved starting state SHA256")
+        fields = "read before expected" if role == "station" else "read before"
+        exact(cfg, fields + (" baseline" if require_baseline else ""))
+        if require_baseline:
+            need(pin(cfg["baseline"]), "provide the independently approved starting state SHA256")
         shared_app.value(role, cfg["before"])
         if role == "station":
             shared_app.value(role, cfg["expected"])
@@ -73,7 +75,7 @@ def same_meta(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
-def snapshot(path, sqlite=False):
+def snapshot(path, sqlite=False, *, limit=LIMIT):
     def closed():
         if sqlite:
             need(not any(os.path.lexists(str(path) + s) for s in SIDECARS),
@@ -82,8 +84,8 @@ def snapshot(path, sqlite=False):
     fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as f:
         start = os.fstat(f.fileno())
-        need(stat.S_ISREG(start.st_mode) and 0 < start.st_size <= LIMIT, "unsupported or oversized app state file")
-        raw = f.read(LIMIT + 1)
+        need(stat.S_ISREG(start.st_mode) and 0 < start.st_size <= limit, "unsupported or oversized app state file")
+        raw = f.read(limit + 1)
         need(len(raw) == start.st_size and same_meta(os.fstat(f.fileno())) == same_meta(start)
              and same_meta(path.stat(follow_symlinks=False)) == same_meta(start),
              "app state changed during readback")
@@ -178,13 +180,18 @@ def prepare_policy(args):
              "use app state paths only with a stock readback profile")
         return parse(read(args.policy, 65536))
     profile, paths = profile_and_paths(args)
+    return observed_policy(profile, paths)
+
+
+def observed_policy(profile, paths, *, require_baseline=True):
     policy = {}
     for role in shared_app.ROLES:
         cfg = profile[role]
         current = sample(paths[role], role, cfg["read"])
-        need(current["snapshot"] == cfg["baseline"] and current["value"] == cfg["before"],
+        need(current["value"] == cfg["before"] and
+             (not require_baseline or current["snapshot"] == cfg["baseline"]),
              "initial " + role + " state differs from your approved snapshot or declared starting value")
-        policy[role] = dict(observer=identity(role, cfg), baseline=cfg["baseline"], before=cfg["before"])
+        policy[role] = dict(observer=identity(role, cfg), baseline=current["snapshot"], before=cfg["before"])
         if role == "station":
             policy[role]["expected"] = cfg["expected"]
     return policy
@@ -199,6 +206,8 @@ def initial(task, run, profile, paths):
              and cfg["before"] == policy["before"]
              and (role != "station" or cfg["expected"] == policy["expected"]),
              "readback profile differs from the approved observer or expectation")
+    for role in shared_app.ROLES:
+        cfg, policy = profile[role], task["policy"][role]
         first = sample(paths[role], role, cfg["read"])
         need(first["snapshot"] == policy["baseline"] and first["value"] == policy["before"],
              "wrong starting app state; do not reuse a completed app state as the baseline")
@@ -234,27 +243,29 @@ def observe(task, run, profile, paths, prepared, runner=None):
     return records
 
 
-def capture(args):
+def record(args):
     broker, blocked = shared_app.context(args)
     if blocked:
-        return shared_app.report(args, broker, 2, {"broker": "requested broker plan held; no observations captured"})
+        return broker, None
     task = shared_app.pinned(args.app_request, args.app_run)
     shared_app.scope(task)
     need(task["broker"] == broker, "application request belongs to a different broker plan, receipt or checkpoint")
-    unattended = task["schema"] == shared_app.LOCAL_SCHEMA
-    need((getattr(args, "trusted_app", None) is not None) == unattended,
-         "supply the trusted local entry point only for its separately approved unattended run")
+    unattended = shared_app.is_local(task)
+    from .hostapp import app_arguments, preflight, trial
+    app, by_role = app_arguments(args)
+    need(any(v is not None for v in (app, *by_role.values())) == unattended,
+         "supply trusted local entry points only for their separately approved unattended run")
+    need((getattr(args, "invocation_profile", None) is not None) ==
+         (task["schema"] == shared_app.PROFILED_SCHEMA),
+         "supply an invocation profile only for its separately approved profiled run")
+    app_inputs = preflight(args, task) if unattended else None
     profile, paths = profile_and_paths(args)
     root = args.out
     need(all(not root.resolve().is_relative_to(p.resolve()) for p in
              (args.trial, args.record, args.app_request.parent)),
          "keep observations outside the approved app, source and broker records")
     approved_baseline = initial(task, args.app_run, profile, paths)
-    if unattended:
-        from .hostapp import trial
-        session = trial(args, task, paths, profile)
-    else:
-        session = nullcontext()
+    session = trial(app_inputs, task, paths, profile) if unattended else nullcontext()
     with session as runner:
         active = runner.states if runner else paths
         prepared = initial(task, args.app_run, profile, active) if runner else approved_baseline
@@ -269,15 +280,22 @@ def capture(args):
         raw = shared.canonical(records[role])
         save(root/(role + ".json"), raw)
         receipts[role] = digest(raw)
+    result = dict(recorded=True, app_run=args.app_run, receipts=receipts, deployment=False)
+    if unattended:
+        result["host_runner"] = task["runner"]
+    return broker, result
+
+
+def capture(args):
+    broker, result = record(args)
+    if result is None:
+        return shared_app.report(args, broker, 2, {"broker": "requested broker plan held; no observations captured"})
     if args.json:
-        result = dict(recorded=True, app_run=args.app_run, receipts=receipts, deployment=False)
-        if unattended:
-            result["host_runner"] = task["runner"]
         print(json_quote(result))
     else:
         print("RECORDED ONLY | run check-shared-app for the decision")
         for role in shared_app.ROLES:
-            print(role.title() + " readback SHA256:", receipts[role])
+            print(role.title() + " readback SHA256:", result["receipts"][role])
     return 0
 
 

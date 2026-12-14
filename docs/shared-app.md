@@ -61,6 +61,84 @@ values and content hashes, not the working repositories, database files,
 credentials or QNX images. The host rerun applies the same captured bytes;
 it does not reproduce the original file hashes or attest a record's author.
 
+## Rehearse a supported app with one job file
+
+Bring one already trusted standalone Python CLI (or two: one per role), two
+closed lab state files, and the independent pins from a qualified broker
+rehearsal. Use `rehearse-shared-app` to prepare one job, then explicitly approve
+and run it. You do not have to hash the app files yourself, write two profile
+files or separately assemble the two app receipt hashes.
+
+Save one job file, for example:
+
+~~~json
+{
+  "schema": "qnx-host-rehearsal-job/1",
+  "station": {
+    "read": {"kind": "json-field", "keys": ["current_room"]},
+    "before": "art-6",
+    "expected": "hall-9",
+    "argv": ["assign", {"input": "payload"}, "--board", {"input": "state"}]
+  },
+  "audit": {
+    "read": {"kind": "sqlite-rows", "table": "room_events", "column": "room", "order": "id"},
+    "before": [],
+    "argv": ["register", "--ledger", {"input": "state"}, {"input": "payload"}]
+  }
+}
+~~~
+
+Adapt the readers and fixed options to your own app's documented CLI. Declare
+your **before** values and the independently required station result; neither
+is inferred from what the app happens to do. The auditor must preserve the
+ordered history in the independently approved broker policy. Each role must
+use exactly one **state** token for its private copy and one **payload** token
+for each verified delivery. The example represents a supported interface,
+not a command to download or install a program.
+
+Set the broker arguments from your independently saved approval and use a
+fresh session folder outside that evidence. In Bash or Zsh:
+
+~~~sh
+rehearsal=(python3 rollback.py rehearse-shared-app
+  --record "$record" --receipt "$SOURCE_SHA256" --trial "$trial"
+  --plan "$plan" --run "$RUN_SHA256" --result "$RESULT_SHA256"
+  --job job.json --session build/my-rehearsal
+  --trusted-app ./your-app.py --station-state board.json --audit-state ledger.sqlite)
+"${rehearsal[@]}" --prepare
+~~~
+
+Preparation does not launch either app. It shows the app path and hash, local
+runtime hash, invocation, starting state and expected readbacks. Review the
+local code and these values. If and only if you approve, copy the printed run
+hash into the next command:
+
+~~~sh
+"${rehearsal[@]}" --approve-app-run "$APP_RUN_SHA256"
+~~~
+
+The second command rechecks the whole approval, starts only the explicitly
+selected app on disposable state copies, and verifies the saved results.
+Use **--station-app PATH --audit-app PATH** instead of **--trusted-app PATH**
+when the roles use two different Python files. Pass those paths explicitly
+on both calls. No file path or executable is taken from a receipt. Changed
+code, arguments, expected readbacks, or starting files require a new approved
+session. A broker hold is returned even if no job or app exists.
+
+Exit **0** qualifies the requested plan only in this rehearsal, **2** means a
+broker or application effect held, and **3** is a stop for incomplete or
+unverifiable inputs. If a prepared folder already has a capture, prepare a new
+session instead of overwriting it. For a second opinion, preserve the original
+broker pins, **approval/request.json**, **receipt-pins.json**, and the two
+**readbacks**; use **check-shared-app** below with the separately saved hashes.
+It does not need the job, Python app source or working state.
+
+This is a file-only rehearsal on an isolated POSIX host using recorded QNX
+broker deliveries. It does not supervise live services or run native QNX
+applications. The reviewed program is trusted code, not sandboxed by the tool.
+Use the manual readback exchange below for other runtimes, dependent apps,
+live state or unsupported readers.
+
 ## Use a built-in reader, no observer code needed
 
 Use this for two **closed, private lab state files**. The station can be a
@@ -185,6 +263,62 @@ never launches either app. The separate **check-shared-app** call verifies
 the two saved receipts without reading the entry point or executing apps.
 This is a host replay of previously captured QNX deliveries, not live
 MQTT, native QNX application execution or proof of exactly-once effects.
+
+## Match an existing local CLI without writing a launcher
+
+If the reviewed standalone Python app uses different subcommands or arguments,
+optionally save a small role-specific invocation profile. The app does not
+change. For example, for an app that takes
+**choose --catalog=FILE --section ITEM** and **record ITEM --ledger FILE**:
+
+~~~json
+{
+  "schema": "qnx-host-invocation-profile/1",
+  "station": ["choose", {"input": "state", "equals": "--catalog"}, "--section", {"input": "payload"}],
+  "audit": ["record", {"input": "payload"}, "--ledger", {"input": "state"}]
+}
+~~~
+
+Add **--invocation-profile invocation.json --invocation-profile-sha256
+"$INVOCATION_SHA256"** to the earlier **shared-app-plan** command. Calculate
+and save the SHA256 from the reviewed file before the run. Read the resulting
+request: its app run binds the fixed app and local interpreter, the argument
+profile hash, the approved initial state and expected readbacks, and the
+requested broker result. Add **--invocation-profile invocation.json** to the
+earlier **capture-shared-app** command. Approve once; there is no new prompt
+on each update. Any later byte change needs a new approved plan. Offline
+**check-shared-app** needs neither the invocation file nor the app.
+
+Each role takes 2 to 16 ordered arguments. A string is a fixed short word,
+option name or option terminator (**--**). An object fills exactly one token.
+Use **{"input":"state"}** once for the generated scratch file and
+**{"input":"payload"}** once for a short approved broker delivery. An optional
+**equals** option name places a value in one argument such as **--catalog=FILE**.
+No arbitrary paths, environment substitutions, command fragments or shell
+syntax can be supplied through the profile. Nothing from records is used as
+a program, flag, interpreter option or path. The actual approved Python code
+must still be trusted; the runner is not a security sandbox.
+
+The profile does not support other runtimes, existing running services,
+applications needing multiple inputs or dependencies, live databases or
+native QNX app tests. Keep using the observed manual replay or the readback
+exchange for incompatible workflows.
+
+### When station and audit are different apps
+
+Keep the same pinned invocation and readback profiles, but replace the shared
+**--trusted-app** and **--trusted-app-sha256** on planning with explicit files
+and independent pins for both roles: **--station-app**, **--station-app-sha256**,
+**--audit-app**, **--audit-app-sha256**. Each must be an already trusted,
+standalone local Python file. The generated request binds each file's hash to
+its role, the shared local interpreter hash and the argument profile hash.
+
+On capture replace **--trusted-app** with **--station-app** and **--audit-app**.
+Use the reviewed profile with the two role-specific argument lists, just as
+above. The broker decision is checked first. Missing, mismatched or swapped
+app sources and changed invocation profiles stop before reading either
+starting state file or launching either app. Do not mix shared and separate app flags. Both choices use private
+state copies and the same separate offline readback check.
 
 ## Use your own observer for other applications
 
