@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .contract import (NEW, OLD, PLANS, choose, digest, encoded, exact, inputs, judge,
                        need, parse, pin, read, require_evidence_entries)
+from .diagnostics import capture_interruptions
 from .guest import Capture, boot_guest
 
 FIXED = ("request.json", "writer.json", "journal.jsonl", "serial.jsonl")
@@ -179,7 +180,7 @@ def capture(directory, p, contract_hash, writer_raw, inventory_raw, guest, plan)
     save(directory / "writer.json", writer_raw)
     if inv is not None:
         save(directory / "inventory.json", inventory_raw)
-    with boot_guest(guest) as q:
+    with capture_interruptions(directory, "native-guest", "fixture-rehearsal"), boot_guest(guest) as q:
         try:
             live = workflow(q, directory, p, request, w, inv)
         finally:

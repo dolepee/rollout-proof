@@ -1,0 +1,14 @@
+{
+  "schema": "qnx-host-rehearsal-job/1",
+  "station": {
+    "read": {"kind": "json-field", "keys": ["rack"]},
+    "before": "closed",
+    "expected": "pocket",
+    "argv": ["show", "--board", {"input": "state"}, {"input": "payload"}]
+  },
+  "audit": {
+    "read": {"kind": "sqlite-rows", "table": "rack_events", "column": "rack", "order": "id"},
+    "before": ["opening"],
+    "argv": ["remember", "--ledger", {"input": "state"}, {"input": "payload"}]
+  }
+}

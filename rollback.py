@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from recovery.contract import PLANS, need, parse, policy, read
-from recovery import effect, gate, guided, handoff, imported, inspection, publisher, readback, shared, shared_app
+from recovery import effect, gate, guided, handoff, hostapp, imported, inspection, publisher, readback, shared, shared_app
 from recovery.engine import capture, verify
 
 ROOT = Path(__file__).resolve().parent
@@ -30,14 +30,58 @@ EXAMPLES = {
 }
 
 
+class UsageError(Exception):
+    pass
+
+
 class GateParser(argparse.ArgumentParser):
     def error(self, message):
-        detail = json.dumps(message[:512] + ("..." if len(message) > 512 else ""))[1:-1]
-        self.exit(3, "STOP: invalid invocation (exit 3): " + detail
-                  + "\nRun the command with --help for accepted arguments.\n")
+        raise UsageError(message)
 
 
-def arguments():
+def explicitly_requests_json(argv):
+    for word in argv:
+        if word == "--":
+            return False
+        if word == "--json" or word.startswith("--json="):
+            return True
+    return False
+
+
+def usage_hint(message):
+    # argparse may quote raw choices, paths and arguments. Only emit fixed hints.
+    if message == "--app-timeout-seconds: execution only":
+        return "--app-timeout-seconds is only for an approved execution; omit it with --prepare."
+    if message.startswith("argument --app-timeout-seconds:"):
+        return f"--app-timeout-seconds needs a whole number from 1 to {hostapp.MAX_TIMEOUT}."
+    if message.startswith("the following arguments are required:"):
+        reason = "missing required command or options"
+    elif "invalid choice" in message:
+        reason = "invalid choice for a command or option"
+    elif message.startswith("unrecognized arguments:"):
+        reason = "unrecognized or misplaced arguments"
+    elif "expected one argument" in message:
+        reason = "missing option value"
+    else:
+        reason = "invalid command arguments"
+    return reason + "; use rollback.py --help, then add --help after the subcommand for its options."
+
+
+def stop(as_json, message):
+    if as_json:
+        print(json.dumps({"status": 3, "qualified": None, "error": message, "deployment": False}))
+    else:
+        print("STOP: no qualifying evidence (exit 3):", message, file=sys.stderr)
+    return 3
+
+
+def app_timeout(value):
+    if value.isascii() and value.isdecimal() and len(value) <= 2 and 1 <= int(value) <= hostapp.MAX_TIMEOUT:
+        return int(value)
+    raise argparse.ArgumentTypeError("outside the local app timeout range")
+
+
+def arguments(argv):
     parser = GateParser(description=__doc__)
     sub = parser.add_subparsers(dest="mode", required=True)
     cmd = sub.add_parser("check-host-preflight", allow_abbrev=False,
@@ -156,6 +200,8 @@ def arguments():
             for name in ("app-request", "readback-profile", "out"):
                 cmd.add_argument("--" + name, type=Path, required=True)
             cmd.add_argument("--app-run", required=True)
+            cmd.add_argument("--app-timeout-seconds", type=app_timeout,
+                             help=f"trusted local app only: per invocation, 1..{hostapp.MAX_TIMEOUT}s (default {hostapp.TIMEOUT}s)")
         if mode in ("shared-app-plan", "capture-shared-app"):
             cmd.add_argument("--trusted-app", type=Path, help="explicitly trusted standalone lab Python CLI")
             cmd.add_argument("--station-app", type=Path, help="explicit trusted station-only Python CLI")
@@ -188,6 +234,8 @@ def arguments():
     approval = cmd.add_mutually_exclusive_group(required=True)
     approval.add_argument("--prepare", action="store_true", help="reviewable plan only; never launches an app")
     approval.add_argument("--approve-app-run", help="exact locally reviewed app run SHA256 from preparation")
+    cmd.add_argument("--app-timeout-seconds", type=app_timeout,
+                     help=f"approved execution only: per invocation, 1..{hostapp.MAX_TIMEOUT}s (default {hostapp.TIMEOUT}s)")
     cmd.add_argument("--json", action="store_true")
     source = sub.add_parser("verify-source", help="recompute a publisher export offline")
     source.set_defaults(json=False)
@@ -220,7 +268,7 @@ def arguments():
             cmd.add_argument("--inventory", type=Path)
             cmd.add_argument("--guest", type=Path, required=True, help="pinned compatible disposable QNX image")
             cmd.add_argument("--out", type=Path, required=True, help="must not exist")
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 def report(args, contract, rows, selected):
@@ -287,8 +335,18 @@ def report(args, contract, rows, selected):
     return status
 
 
-def main():
-    args = arguments()
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    try:
+        args = arguments(argv)
+        if args.mode == "rehearse-shared-app" and args.prepare and args.app_timeout_seconds is not None:
+            raise UsageError("--app-timeout-seconds: execution only")
+    except UsageError as exc:
+        message = usage_hint(str(exc))
+        if explicitly_requests_json(argv):
+            return stop(True, message)
+        print("STOP: invalid invocation (exit 3):", message, file=sys.stderr)
+        return 3
     try:
         if args.mode == "check-host-preflight":
             from recovery import host_preflight
@@ -374,13 +432,13 @@ def main():
         else:
             rows, selected = verify(args.record, desired, args.pin, args.receipt, args.plan)
         return report(args, desired, rows, selected)
+    except subprocess.TimeoutExpired:
+        return stop(args.json, "a bounded rehearsal process timed out; check the lab and start with fresh outputs")
+    except KeyboardInterrupt:
+        return stop(args.json, "interrupted by operator; no qualifying evidence")
     except (ValueError, OSError, KeyError, TypeError, OverflowError, IndexError, RecursionError,
             subprocess.SubprocessError) as exc:
-        if args.json:
-            print(json.dumps({"status": 3, "qualified": None, "error": str(exc), "deployment": False}))
-        else:
-            print("STOP: no qualifying evidence (exit 3):", exc, file=sys.stderr)
-        return 3
+        return stop(args.json, str(exc))
 
 
 if __name__ == "__main__":

@@ -8,6 +8,7 @@ import tempfile
 
 from . import hostapp, readback, shared, shared_app
 from .contract import digest, exact, need, parse
+from .diagnostics import MARKER
 from .engine import save
 
 SCHEMA = "qnx-host-rehearsal-job/1"
@@ -67,10 +68,12 @@ def require_unused_capture(read_dir, pins_path):
         except FileNotFoundError:
             return 0
 
+    recovery = "leave this folder unchanged, run --prepare with a fresh --session, then approve the new run"
+    if mode(read_dir.parent/MARKER):
+        raise ValueError("this session has unsealed or partial evidence; " + recovery)
     read_mode, pins_mode = mode(read_dir), mode(pins_path)
     if not read_mode and not pins_mode:
         return
-    recovery = "leave this folder unchanged, run --prepare with a fresh --session, then approve the new run"
     if stat.S_ISDIR(read_mode) and stat.S_ISREG(pins_mode) and all(
             stat.S_ISREG(mode(read_dir/(role + ".json"))) for role in shared_app.ROLES):
         raise ValueError("readback files and receipt pins are already present; retry does not verify them; " + recovery)
@@ -104,7 +107,8 @@ def approved_run(args, broker, observe, invoke):
         save(rp, shared.canonical(observe))
         save(ip, shared.canonical(invoke))
         capture = Namespace(**vars(args), app_request=request, app_run=app_run,
-                            readback_profile=rp, invocation_profile=ip, out=read_dir)
+                            readback_profile=rp, invocation_profile=ip, out=read_dir,
+                            interruption_dir=args.session)
         actual, recorded = readback.record(capture)
     if recorded is None:
         return shared_app.report(args, actual, 2, {"broker": "requested broker plan held; no observations captured"})

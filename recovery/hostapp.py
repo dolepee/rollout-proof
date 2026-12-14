@@ -16,6 +16,7 @@ import tempfile
 from typing import NamedTuple
 
 from .contract import digest, exact, need, parse, pin
+from .diagnostics import Interrupted
 from .engine import save
 
 KIND = "standalone-python-role-state-payload/1"
@@ -26,6 +27,7 @@ PROFILE_SCHEMA = "qnx-host-invocation-profile/1"
 OPTION = r"--?[A-Za-z0-9][A-Za-z0-9-]{0,31}"
 WORD = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
 TIMEOUT = 10
+MAX_TIMEOUT = 30
 RUNTIME_LIMIT = 64 * 1024 * 1024
 
 
@@ -195,9 +197,10 @@ def kill_group(process):
 
 
 class Runner:
-    def __init__(self, root, runtime, codes, pins, states, approved, spec):
+    def __init__(self, root, runtime, codes, pins, states, approved, spec, timeout=None):
         self.root, self.runtime, self.codes, self.pins = root, runtime, codes, pins
         self.states, self.approved, self.spec = states, approved, spec
+        self.timeout = TIMEOUT if timeout is None else timeout
 
     def unchanged(self):
         path, pinning = interpreter()
@@ -218,17 +221,23 @@ class Runner:
                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                               start_new_session=True) as child:
             try:
-                code = child.wait(timeout=TIMEOUT)
+                code = child.wait(timeout=self.timeout)
             except BaseException as error:
                 kill_group(child)
                 child.wait()
                 if isinstance(error, subprocess.TimeoutExpired):
                     # The original exception includes argv and private scratch paths.
-                    raise ValueError(
+                    message = (
                         "%s local command timed out after %g seconds; no application receipt was sealed. "
                         "Check that the app finishes synchronously before preparing a fresh rehearsal."
-                        % (role, TIMEOUT)
-                    ) from None
+                        % (role, self.timeout)
+                    )
+                    if self.timeout < MAX_TIMEOUT:
+                        message += f" If the trusted command is simply slow, use --app-timeout-seconds up to {MAX_TIMEOUT}."
+                    raise Interrupted(message, role, "app-invocation", "timeout", self.timeout) from None
+                if isinstance(error, KeyboardInterrupt):
+                    raise Interrupted("local app capture interrupted; use a fresh rehearsal",
+                                      role, "app-invocation", "operator-interrupt") from None
                 raise
             try:
                 os.killpg(child.pid, 0)
@@ -270,7 +279,7 @@ def preflight(args, task):
 
 
 @contextmanager
-def trial(inputs, task, paths, profile):
+def trial(inputs, task, paths, profile, timeout=None):
     from .readback import snapshot
     pinned = task["runner"]
     runtime, mapped, invocation_path, original, pins, programs = inputs
@@ -292,7 +301,7 @@ def trial(inputs, task, paths, profile):
                       "json-field": ".json", "text": ".txt"}[spec["kind"]]
             states[role] = parent/("state" + suffix)
             save(states[role], raw)
-        runner = Runner(root, runtime, codes, pins, states, pinned, mapped)
+        runner = Runner(root, runtime, codes, pins, states, pinned, mapped, timeout)
         yield runner
         runner.unchanged()
         if invocation_path is not None:

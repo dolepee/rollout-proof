@@ -101,7 +101,7 @@ python3 rollback.py check-gate --record build/positive --plan backup-positive \
   --receipt "${RECEIPT:?Set RECEIPT to the independently saved gate digest}"
 ```
 
-This replays the evidence and returns the same exit code. Append `--json` for a machine-readable decision; a malformed command stops with exit 3 on stderr before any JSON can be emitted. Verify from a freshly extracted evidence directory. Extra files, including Finder's `.DS_Store`, cause a STOP. Don't remove files from an original receipt to make it pass; re-extract the original bundle to a clean folder and check it against the separately saved hash. A different requested plan, altered export or incomplete recording means STOP. The gate digest binds the plan, script hash, input hashes, source receipt, contract and destination receipt. It is **not** a signature and cannot identify the author or vouch for a compromised lab.
+This replays the evidence and returns the same exit code. Append `--json` for a machine-readable decision, including exit 3 for invalid arguments. Without it, a malformed invocation stops with a usage hint on stderr. Verify from a freshly extracted evidence directory. Extra files, including Finder's `.DS_Store`, cause a STOP. Don't remove files from an original receipt to make it pass; re-extract the original bundle to a clean folder and check it against the separately saved hash. A different requested plan, altered export or incomplete recording means STOP. The gate digest binds the plan, script hash, input hashes, source receipt, contract and destination receipt. It is **not** a signature and cannot identify the author or vouch for a compromised lab.
 
 ### Repeat the run or use your own publisher
 
