@@ -55,6 +55,30 @@ runpy.run_path(launcher, run_name="__main__")
 """
 
 
+CHILD_WITNESS = """import atexit, os, runpy, subprocess, sys
+children = []
+class WatchedChild(subprocess.Popen):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        children.append(self)
+subprocess.Popen = WatchedChild
+
+@atexit.register
+def report():
+    reaped = 0
+    for child in children:
+        try:
+            os.kill(child.pid, 0)
+        except ProcessLookupError:
+            reaped += child.returncode is not None
+    print("OWNED_CHILDREN_REAPED=%d/%d" % (reaped, len(children)), file=sys.stderr)
+
+sys.argv = sys.argv[1:]
+sys.path.insert(0, os.path.dirname(sys.argv[0]))
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -89,10 +113,12 @@ class Guided(unittest.TestCase):
                 "--trial",ROOT/"evidence/checkpoint"/trial,"--plan","session-journal",
                 "--run",run,"--result",result]
 
-    def cli(self, mode, *args, trial="empty", guard=None, human=False):
+    def cli(self, mode, *args, trial="empty", guard=None, human=False, witness_child=False):
         front = [sys.executable,"-BS"]
         if guard is not None:
             front += ["-c",GUARD,*[str(x) for x in guard]]
+        elif witness_child:
+            front += ["-c",CHILD_WITNESS]
         p = subprocess.run([*front,str(ROOT/"rollback.py"),mode,*map(str,self.broker(trial)+list(args)),*([] if human else ["--json"])],
                            capture_output=True,text=True,stdin=subprocess.DEVNULL,timeout=20)
         self.assertNotIn("AssertionError: audit:",p.stderr)
@@ -123,9 +149,16 @@ class Guided(unittest.TestCase):
         self.assertEqual(report["readbacks"]["station"][-1]["value"],"POCKET")
         self.assertEqual(report["readbacks"]["audit"][-1]["value"],["pocket"]*3)
         self.assertEqual(before,[sha(p) for p in (self.app,self.station,self.audit)])
-        pins=json.loads((self.session/"receipt-pins.json").read_text())
+        receipt_files = [self.session/"receipt-pins.json",
+                         *(self.session/"readbacks"/(role + ".json") for role in ("station", "audit"))]
+        saved_receipts = [sha(path) for path in receipt_files]
+        pins=json.loads(receipt_files[0].read_text())
         rc,repeat,_=self.flow("--approve-app-run",run,guard=(self.station,self.audit))
         self.assertEqual(rc,3,repeat)
+        self.assertIn("readback files and receipt pins are already present",repeat["error"])
+        self.assertIn("retry does not verify them",repeat["error"])
+        self.assertIn("fresh --session",repeat["error"])
+        self.assertEqual(saved_receipts,[sha(path) for path in receipt_files])
         # The same receipts are usable for normal offline verification with no job, code or app state.
         for path in (self.jobfile, self.app, self.station, self.audit):
             path.unlink()
@@ -134,6 +167,109 @@ class Guided(unittest.TestCase):
              "--station-receipt",pins["receipts"]["station"],"--audit",self.session/"readbacks/audit.json",
              "--audit-receipt",pins["receipts"]["audit"],guard=("",""))
         self.assertEqual((rc,recheck),(0,report))
+
+    def test_aborted_app_leaves_no_receipts_and_requires_fresh_session(self):
+        self.app.write_text(APP.replace("args.file.write_text(args.label.upper())",
+                                        "args.file.write_text(args.label.upper())\n        raise SystemExit(7)"))
+        original = [sha(p) for p in (self.app, self.station, self.audit)]
+        run = self.prep()
+        rc, failed, _ = self.flow("--approve-app-run",run)
+        self.assertEqual(rc,3,failed)
+        self.assertIn("local command failed (exit 7)",failed["error"])
+        abandoned = self.session
+        self.assertEqual(list((abandoned/"readbacks").iterdir()),[])
+        self.assertFalse((abandoned/"receipt-pins.json").exists())
+        rc, repeat, _ = self.flow("--approve-app-run",run,guard=(self.station,self.audit))
+        self.assertEqual(rc,3,repeat)
+        self.assertIn("unsealed or partial evidence",repeat["error"])
+        self.assertIn("--prepare with a fresh --session",repeat["error"])
+        self.assertNotIn("already present",repeat["error"])
+        self.assertEqual(list((abandoned/"readbacks").iterdir()),[])
+        self.assertFalse((abandoned/"receipt-pins.json").exists())
+        self.assertEqual(sha(abandoned/"approval/request.json"),run)
+        self.assertEqual(original,[sha(p) for p in (self.app, self.station, self.audit)])
+
+        # Recovery means a fresh approval, not continuing or cleaning an old folder.
+        self.app.write_text(APP)
+        self.session = self.folder/"fresh session"
+        fresh = self.prep()
+        self.assertNotEqual(fresh,run)
+        rc, out, _ = self.flow("--approve-app-run",fresh)
+        self.assertEqual(rc,0,out)
+        self.assertTrue((self.session/"receipt-pins.json").is_file())
+        self.assertEqual(list((abandoned/"readbacks").iterdir()),[])
+
+    def test_app_timeout_reaps_owned_child_and_hides_launch_details(self):
+        label = "test-note-do-not-echo"
+        self.app.write_text(APP.replace("import argparse, sqlite3", "import argparse, sqlite3, time")
+                               .replace('board.add_argument("label")',
+                                        'board.add_argument("label")\nboard.add_argument("--operator-note")')
+                               .replace("args.file.write_text(args.label.upper())",
+                                        "args.file.write_text(args.label.upper())\n        time.sleep(30)"))
+        self.job["station"]["argv"] += ["--operator-note", label]
+        self.save_job()
+        originals = [sha(p) for p in (self.app, self.station, self.audit)]
+        run = self.prep()
+        rc,out,err = self.cli("rehearse-shared-app", "--approve-app-run",run,
+                              "--job",self.jobfile,"--session",self.session,
+                              "--station-state",self.station,"--audit-state",self.audit,
+                              "--trusted-app",self.app,witness_child=True)
+        self.assertEqual(rc,3,(out,err))
+        self.assertIn("OWNED_CHILDREN_REAPED=1/1",err)
+        self.assertIn("station local command timed out after %g seconds" % hostapp.TIMEOUT,out["error"])
+        self.assertIn("finishes synchronously",out["error"])
+        for local in (label,"--operator-note",sys.executable,str(self.station),"rollout-host-app-","approved.py"):
+            self.assertNotIn(local,out["error"])
+            self.assertNotIn(local,err)
+        self.assertEqual(list((self.session/"readbacks").iterdir()),[])
+        self.assertFalse((self.session/"receipt-pins.json").exists())
+        self.assertEqual(originals,[sha(p) for p in (self.app, self.station,self.audit)])
+        rc,retry,_=self.flow("--approve-app-run",run,guard=(self.station,self.audit))
+        self.assertEqual(rc,3,retry)
+        self.assertIn("unsealed or partial evidence",retry["error"])
+        self.assertIn("fresh --session",retry["error"])
+
+    def test_partial_or_inconsistent_session_artifacts_are_not_reused(self):
+        for case in ("readback-only", "pins-only", "dangling-readbacks", "unverified-set"):
+            with self.subTest(case=case):
+                self.session = self.folder/case
+                run = self.prep()
+                pins = self.session/"receipt-pins.json"
+                readbacks = self.session/"readbacks"
+                if case == "readback-only":
+                    readbacks.mkdir()
+                    evidence = readbacks/"station.json"
+                    evidence.write_bytes(b"partial, unreviewed")
+                elif case == "pins-only":
+                    evidence = pins
+                    evidence.write_bytes(b"not a verified receipt set")
+                elif case == "dangling-readbacks":
+                    evidence = readbacks
+                    evidence.symlink_to("missing-output")
+                else:
+                    readbacks.mkdir()
+                    evidence = pins
+                    pins.write_bytes(b"not a verified receipt set")
+                    for role in ("station", "audit"):
+                        (readbacks/(role + ".json")).write_bytes(b"unreviewed")
+                rc, out, _ = self.flow("--approve-app-run",run,guard=(self.station,self.audit))
+                self.assertEqual(rc,3,out)
+                self.assertIn("retry does not verify them" if case == "unverified-set"
+                              else "unsealed or partial evidence",out["error"])
+                self.assertIn("--prepare with a fresh --session",out["error"])
+                self.assertEqual(sha(self.session/"approval/request.json"),run)
+                if case == "readback-only":
+                    self.assertEqual(evidence.read_bytes(),b"partial, unreviewed")
+                    self.assertFalse(pins.exists())
+                elif case == "pins-only":
+                    self.assertEqual(evidence.read_bytes(),b"not a verified receipt set")
+                    self.assertFalse(readbacks.exists())
+                elif case == "dangling-readbacks":
+                    self.assertEqual(evidence.readlink(),Path("missing-output"))
+                    self.assertFalse(pins.exists())
+                else:
+                    self.assertEqual(pins.read_bytes(),b"not a verified receipt set")
+                    self.assertEqual({p.read_bytes() for p in readbacks.iterdir()},{b"unreviewed"})
 
     def test_wrong_approval_and_changed_job_stop_before_state_or_child(self):
         run=self.prep()

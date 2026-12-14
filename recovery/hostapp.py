@@ -219,9 +219,16 @@ class Runner:
                               start_new_session=True) as child:
             try:
                 code = child.wait(timeout=TIMEOUT)
-            except BaseException:
+            except BaseException as error:
                 kill_group(child)
                 child.wait()
+                if isinstance(error, subprocess.TimeoutExpired):
+                    # The original exception includes argv and private scratch paths.
+                    raise ValueError(
+                        "%s local command timed out after %g seconds; no application receipt was sealed. "
+                        "Check that the app finishes synchronously before preparing a fresh rehearsal."
+                        % (role, TIMEOUT)
+                    ) from None
                 raise
             try:
                 os.killpg(child.pid, 0)

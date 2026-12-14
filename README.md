@@ -6,6 +6,13 @@ A printer route moved from A to B, then C. After a rollback, a new subscriber se
 
 Rollout Proof runs the proposed recovery before reconnecting real clients. It tests native Mosquitto builds inside isolated QNX 8 guests, checks the required state after restart, and can rehearse a returning subscriber or a handoff between two workers. It never deploys.
 
+**Start offline:** [Verify the recorded pending-audit recovery](https://github.com/dolepee/rollout-proof/releases/tag/pending-audit-evidence-v1).
+Follow the release instructions with a clean checkout at
+`fb8d54cca87c21e31e094dd8cbcd73a035eccebe`, not current main.
+The bundle contains native QNX broker recordings and separate readbacks
+from synthetic host apps that replayed those deliveries. The verifier runs
+neither the broker nor the apps.
+
 ## Check the returning worker
 
 Recompute this [recorded rehearsal](evidence/return/receipt/gate.json) from both guest transcripts. Use Python 3.10+ from the repository root. No network, SDK or VM is needed.
@@ -119,9 +126,11 @@ python3 verify-recovery-choices.py
 The in-place downgrade recovered **0/2** retained messages; the pre-upgrade backup started but recovered **1/2**; restarting the newer broker on the existing checkpoint recovered **2/2**. The tool verifies the original suite **and** a separate backup comparison; it does not run a new QNX guest. See [which evidence it checked](docs/recovery-choices.md).
 
 ## Point it at your own components
+
 A separate [stock-host checkpoint preflight](docs/host-preflight.md) can veto an incompatible
 application backup before spending time on a QNX rehearsal. It does not approve rollback or deployment.
-
+The public guide and tests describe the eKuiper preflight contract; the actual stock Linux
+capture is not included in the public evidence for offline replay.
 
 [Using Rollout Proof on your release](docs/using-rollout-proof.md) documents the
 manifest directives, the adapter contract (`<adapter> upgrade|rollback
