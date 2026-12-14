@@ -15,7 +15,9 @@ from .engine import save
 SCHEMA = "qnx-shared/1"
 EXTERNAL_SCHEMA = "qnx-shared/2"
 BACKLOG_SCHEMA = "qnx-shared/3"
-OWNED_SCHEMAS = (EXTERNAL_SCHEMA, BACKLOG_SCHEMA)
+DUAL_SCHEMA = "qnx-shared/4"
+OWNED_SCHEMAS = (EXTERNAL_SCHEMA, BACKLOG_SCHEMA, DUAL_SCHEMA)
+REPLACEMENT_APPROVAL_SCHEMA = "qnx-shared-owned-replacement/1"
 PREFIX_SCHEMA = "qnx-shared-audit-prefix/1"
 FACTS_SCHEMA = "qnx-shared-checkpoint/1"
 CHECKPOINT_LIMIT = 16 * 1024
@@ -60,7 +62,26 @@ def audit_backlog(approved, backup, station, audit, writes):
     return history
 
 
-def approved_checkpoint(checkpoint, station, audit, desired, writes, *, prefix=None):
+def separately_approved_replacement(approved, task, station, audit):
+    exact(approved, "sha256 record")
+    raw, record = approved["sha256"], approved["record"]
+    need(pin(raw) and digest(canonical(record)) == raw,
+         "wrong separately approved replacement permission SHA256")
+    exact(record, "schema source_sha256 checkpoint_sha256 facts_sha256 audit_prefix_sha256 "
+          "station_id audit_id replacement_id old_stays_offline " + " ".join(SCOPE))
+    need(record["schema"] == REPLACEMENT_APPROVAL_SCHEMA and record["old_stays_offline"] is True
+         and (record["source_sha256"], record["checkpoint_sha256"], record["facts_sha256"],
+              record["audit_prefix_sha256"]) == (
+                task["source"], task["checkpoint"]["sha256"], digest(canonical(task["checkpoint"]["facts"])),
+                task["audit_prefix"]["sha256"])
+         and type(record["base"]) is int and type(record["tip"]) is int
+         and all(record[k] == station[k] for k in SCOPE)
+         and (record["station_id"], record["audit_id"], record["replacement_id"]) ==
+             (station["client_id"], audit["client_id"], station["replacement_id"]),
+         "replacement permission must bind this source, checkpoint, approved queues and exact identities")
+
+
+def approved_checkpoint(checkpoint, station, audit, desired, writes, *, prefix=None, dual_pending=False):
     exact(checkpoint, "sha256 facts")
     need(pin(checkpoint["sha256"]), "missing approved checkpoint SHA256")
     facts = checkpoint["facts"]
@@ -74,8 +95,9 @@ def approved_checkpoint(checkpoint, station, audit, desired, writes, *, prefix=N
     need(facts["broker_version"] == desired["destination"] == "2.0.23"
          and facts["broker_sha256"] == desired["target"]["broker_sha256"],
          "checkpoint must come from the exact approved Mosquitto 2.0.23 QNX lab build")
-    need(station["reconnect"] == "resume-required",
-         "external checkpoint requires both original identities; replacement is unsupported")
+    if not dual_pending:
+        need(station["reconnect"] == "resume-required",
+             "external checkpoint requires both original identities; replacement is unsupported")
     queued = facts["station_pending"]
     need(type(queued) is list and len(queued) + len(writes) <= 16
          and all(type(v) is str and v.isprintable() and 0 < len(v.encode("utf-8")) <= 512 for v in queued),
@@ -83,7 +105,10 @@ def approved_checkpoint(checkpoint, station, audit, desired, writes, *, prefix=N
     if prefix is None:
         need(facts["audit_pending"] == [], "pre-window auditor messages are unsupported; declare an empty audit queue")
         return [queued, []]
-    need(queued == [], "known audit backlog mode requires an empty starting station queue")
+    if dual_pending:
+        need(queued, "dual pending mode needs a separately declared nonempty station queue")
+    else:
+        need(queued == [], "known audit backlog mode requires an empty starting station queue")
     planned = audit_backlog(prefix, checkpoint["sha256"], station, audit, writes)
     need(facts["audit_pending"] == planned, "checkpoint facts differ from the independently approved audit prefix")
     return [queued, planned]
@@ -92,9 +117,10 @@ def approved_checkpoint(checkpoint, station, audit, desired, writes, *, prefix=N
 def inputs(task, record):
     schema = task.get("schema") if type(task) is dict else None
     external = schema in OWNED_SCHEMAS
-    backlog = schema == BACKLOG_SCHEMA
+    dual_pending = schema == DUAL_SCHEMA
+    backlog = schema in (BACKLOG_SCHEMA, DUAL_SCHEMA)
     exact(task, "schema nonce source plan station audit" + (" checkpoint" if external else "")
-          + (" audit_prefix" if backlog else ""))
+          + (" audit_prefix" if backlog else "") + (" replacement_approval" if dual_pending else ""))
     need(schema in (SCHEMA, *OWNED_SCHEMAS) and pin(task["nonce"]) and pin(task["source"])
          and task["plan"] in PLANS, "invalid shared request")
     data, files = publisher.verify(record, task["source"], quiet=True)
@@ -140,11 +166,19 @@ def inputs(task, record):
     checkpoint = task.get("checkpoint")
     prefix = task.get("audit_prefix")
     need(not backlog or type(prefix) is dict, "known audit backlog needs independently approved prefix evidence")
-    initial = approved_checkpoint(checkpoint, station, audit, desired, writes, prefix=prefix) if external else None
+    initial = approved_checkpoint(checkpoint, station, audit, desired, writes,
+                                  prefix=prefix, dual_pending=dual_pending) if external else None
+    if dual_pending:
+        permission = task["replacement_approval"]
+        if replaced:
+            need(type(permission) is dict, "an owned checkpoint replacement needs separate pinned permission")
+            separately_approved_replacement(permission, task, station, audit)
+        else:
+            need(permission is None, "the current policy requires the original station; replacement is not permitted")
     expected_audit = initial[1] + writes if backlog else audit["history"]
     return SimpleNamespace(desired=desired, contract=contract, baseline=baseline, journal=journal,
                            topic=topic, replace=replaced, checkpoint=checkpoint, initial=initial,
-                           backlog=backlog, expected_audit=expected_audit)
+                           backlog=backlog, dual_pending=dual_pending, expected_audit=expected_audit)
 
 
 def prepare(args):
@@ -165,6 +199,22 @@ def prepare(args):
         prefix = parse(raw)
         need(canonical(prefix) == raw, "require canonical independently approved audit prefix")
         task.update(schema=BACKLOG_SCHEMA, audit_prefix=dict(sha256=prefix_pin, record=prefix))
+    dual_pending = getattr(args, "dual_pending", False)
+    approval_path = getattr(args, "replacement_approval", None)
+    approval_pin = getattr(args, "replacement_approval_pin", None)
+    if dual_pending:
+        need(task["schema"] == BACKLOG_SCHEMA,
+             "dual pending mode needs stopped checkpoint facts and an independently pinned audit prefix")
+        task.update(schema=DUAL_SCHEMA, replacement_approval=None)
+        if approval_path is not None or approval_pin is not None:
+            need(approval_path is not None and pin(approval_pin), "supply both replacement approval file and saved SHA256")
+            raw = read(approval_path, 16384)
+            need(digest(raw) == approval_pin, "wrong separately approved replacement permission SHA256")
+            approval = parse(raw)
+            need(canonical(approval) == raw, "require canonical replacement approval bytes")
+            task["replacement_approval"] = dict(sha256=approval_pin, record=approval)
+    else:
+        need(approval_path is None and approval_pin is None, "replacement approval applies only with --dual-pending")
     source = inputs(task, args.record)
     if source.checkpoint is not None:
         read_checkpoint(args.checkpoint, source.checkpoint["sha256"])
@@ -196,6 +246,15 @@ def request(args, closed=False):
     need(canonical(task) == raw and (task["source"], task["plan"]) == (args.receipt, args.plan),
          "different source, requested plan or noncanonical request")
     return task, source
+
+
+def prove_unused_replacement(q, client):
+    # This non-clean CONNECT avoids clearing a dormant durable session. The
+    # probe can create a session on its *sacrificial* branch; never use that DB
+    # for the measured replacement. A clean CONNACK alone proves no absence.
+    hello = returning.connect({"client_id": client})
+    need(returning.exchange(q, hello) == returning.NEW,
+         "replacement identity is already enrolled or absence is unproven on the sacrificial replay checkpoint")
 
 
 def fresh_station(q, client, topic):
@@ -343,6 +402,14 @@ def matrix(q, task, run, source, raw_checkpoint=None):
         q.command("mv state.db v2.saved")
         checkpoint = q.checkpoint("v2.saved")
         for variant in variants:
+            owned_replacement = source.dual_pending and variant == REPLACEMENT
+            if owned_replacement:
+                enter("replacement-identity-probe")
+                restore("v2.saved", checkpoint)
+                with q.broker(OLD):
+                    prove_unused_replacement(q, station["replacement_id"])
+                q.command("mv state.db replacement-id-probe.db")
+                need(q.checkpoint("v2.saved") == checkpoint, "identity probe changed the preserved replay checkpoint")
             enter(variant)
             restore("v2.saved", checkpoint)
             with q.broker(OLD) as pid:
@@ -366,7 +433,9 @@ def matrix(q, task, run, source, raw_checkpoint=None):
                 stopped = q.checkpoint("arm.db")
                 restore("arm.db", stopped)
                 with q.broker(OLD):
-                    confirm_drained(q, clients)
+                    # Never observe the parked old station on the measured
+                    # replacement branch, and do not require its queue to drain.
+                    confirm_drained(q, clients[1:] if owned_replacement else clients)
                 q.command("mv state.db drained.db")
                 need(q.checkpoint("arm.db") == stopped, "queue confirmation changed the preserved observation")
             if variant == REPLACEMENT:
@@ -374,12 +443,17 @@ def matrix(q, task, run, source, raw_checkpoint=None):
                 need(stopped and pin(stopped[-1]), "missing stopped replacement checkpoint")
                 restore("arm.db", stopped[-1])
                 with q.broker(OLD):
-                    old, pending = returning.observe(q, clients[0], choices[plan])
+                    if owned_replacement:
+                        old, pending = returning.observe(q, clients[0], choices[plan], queues[0])
+                    else:
+                        old, pending = returning.observe(q, clients[0], choices[plan])
                     need(old, "old station session not preserved")
                 q.command("mv state.db verified-old.db && cp arm.db state.db && cmp arm.db state.db")
                 need(q.checkpoint("state.db") == stopped[-1], "replacement check modified preserved state")
                 q.command("mv state.db preserve.db")
                 row.update(old_station_pending=pending, stopped_replacement_sha256=stopped[-1])
+                if owned_replacement:
+                    row.update(replacement_id_unused=True, replacement_probe_checkpoint_sha256=checkpoint)
             q.command("mv arm.db " + variant + ".db")
             need(q.checkpoint("v1.bak") == backup and q.checkpoint("v2.saved") == checkpoint,
                  "recovery changed a preserved checkpoint")
@@ -419,6 +493,10 @@ def report(args, task, source, facts, *, fresh_capture=False):
     if source.backlog:
         summary.update(audit_prefix=task["audit_prefix"], expected_audit_history=source.expected_audit,
                        app_readback_required=True)
+    dual_pending = getattr(source, "dual_pending", False)
+    if dual_pending:
+        approved = task["replacement_approval"]
+        summary.update(dual_pending=True, replacement_approval_sha256=approved["sha256"] if approved else None)
     if args.json:
         print(json.dumps(summary, sort_keys=True))
         return status
@@ -428,7 +506,15 @@ def report(args, task, source, facts, *, fresh_capture=False):
     print(source.topic, "| station:", task["station"]["client_id"], "| audit:", task["audit"]["client_id"])
     print("Backup SHA256:", facts["backup_sha256"])
     if source.checkpoint is not None:
-        print("Operator-owned stopped QNX lab backup. Original sessions required; replacement not tested.")
+        if dual_pending:
+            print("Operator-owned stopped QNX lab backup with two declared nonempty queues.")
+            if approved:
+                print("Separately approved replacement SHA256:", approved["sha256"])
+                print("Isolation of the original is an operator prerequisite, not enforced on live devices.")
+            else:
+                print("Original identities required by policy; replacement not authorized or tested.")
+        else:
+            print("Operator-owned stopped QNX lab backup. Original sessions required; replacement not tested.")
         print("Pre-window station queue:", json.dumps(facts["initial_queues"]["station"]))
     if source.backlog:
         print("Approved audit prefix SHA256:", task["audit_prefix"]["sha256"])
@@ -436,7 +522,7 @@ def report(args, task, source, facts, *, fresh_capture=False):
         print("Both saved app outcomes must also be verified; this is only the delivery decision.")
     for name in PLANS:
         if name not in rows:
-            reason = "original identities required for an imported checkpoint" if source.checkpoint is not None else "replacement not authorized"
+            reason = "original identities required for an imported checkpoint" if source.checkpoint is not None and not dual_pending else "replacement not authorized"
             print(" ", name, "| not tested:", reason)
             continue
         row = rows[name]
@@ -460,6 +546,9 @@ def report(args, task, source, facts, *, fresh_capture=False):
             print("   ", problem)
         if not row["station_resumed"]:
             print("    New clean station only. The original remains offline with its queue preserved.")
+            if dual_pending:
+                print("    Replacement ID unused on the preserved replay checkpoint; old queue witnessed on a separate copy:",
+                      json.dumps(row["old_station_pending"]))
     print("Result SHA256:", args.result)
     if selected:
         print("DELIVERIES QUALIFIED, APP CHECK REQUIRED:" if source.backlog else "QUALIFIED IN REHEARSAL:",

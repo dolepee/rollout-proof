@@ -232,3 +232,102 @@ Observed transport retries are acknowledged and not counted again; an
 additional logical delivery counts even when its payload repeats. Payload
 order here is not end-to-end revision identity for indistinguishable bodies,
 an exactly-once guarantee, deployment approval or proof of a native QNX app.
+
+## Check an owned backup with two known pending queues
+
+The optional **qnx-shared/4** check is for an engineer who already has a stopped,
+compatible lab backup and knows both clients' pre-window queues. For example,
+resuming a station can apply an obsolete setting, while compacting the journal
+can also remove a required audit event. All retained settings can still look
+correct. If the station is genuinely replaceable and the original can stay
+isolated, test a separate unused station ID with the full journal while keeping
+the original durable auditor. Otherwise test the original identities only. A
+passing alternative never overrides a blocked requested plan.
+
+Use the same stopped Mosquitto 2.0.23 QNX 8 x86pc lab inputs, bounds and source
+receipt as above. Independently author `station_pending` in the checkpoint facts
+and the original auditor's ordered prefix. Both queues must be known and
+nonempty, each bounded to 16 logical deliveries including the new journal. The
+separate audit prefix covers only the pre-window entries, not any new write.
+A sacrificial restore compares both exact queues before attempting any plan.
+This does not support unknown queues, in-flight initial retries, new topics,
+arbitrary state formats, production backups or a live broker configuration.
+
+**If the original must resume:** keep `reconnect` as `resume-required`,
+`replacement_id` as `null`, `old_stays_offline` as `false`, and choose
+`session-journal` or `session-latest`. With `--dual-pending`, do not supply a
+replacement approval. Requesting `journal-new-station` in that case stops.
+
+**If a fresh station is allowed:** set `reconnect` to `new-clean-allowed`,
+`old_stays_offline` to `true`, and name a separate `replacement_id`. The operator
+must keep the original disconnected while the replacement is in use. Rollout
+Proof exercises that premise in its isolated lab; it cannot fence production
+clients or certify that a remote device stays offline.
+
+Review and separately pin a canonical `replacement-approval.json` describing
+that specific permission. Like the audit prefix, use canonical ASCII JSON,
+sorted keys, compact separators, and one trailing LF; use the canonicalization
+recipe above on the independently authored data. `facts_sha256` is the SHA256
+of the canonical checkpoint facts, not the raw backup file or the current
+retained values. The source and backup pins are the separately saved originals.
+The record has these fields, with values replaced by your approved lab inputs:
+
+```json
+{
+  "schema": "qnx-shared-owned-replacement/1",
+  "gateway": "YourLab",
+  "release": "YourRelease",
+  "base": 100,
+  "tip": 102,
+  "topic": "your/setting",
+  "source_sha256": "SOURCE_RECEIPT_SHA256",
+  "checkpoint_sha256": "STOPPED_BACKUP_SHA256",
+  "facts_sha256": "CANONICAL_CHECKPOINT_FACTS_SHA256",
+  "audit_prefix_sha256": "APPROVED_AUDIT_PREFIX_SHA256",
+  "station_id": "OldStation",
+  "audit_id": "OriginalAudit",
+  "replacement_id": "NewStation",
+  "old_stays_offline": true
+}
+```
+
+From the reviewed checkout use the ordinary prepare, native run and offline
+check with a **fresh** trial folder. This example requests the replacement:
+
+```sh
+python3 rollback.py shared-plan --record "$record" --receipt "$SOURCE_SHA256" \
+  --plan journal-new-station --station station.json --audit audit.json \
+  --checkpoint "$checkpoint" --checkpoint-pin "$BACKUP_SHA256" \
+  --checkpoint-facts facts.json --audit-prefix prefix.json --audit-prefix-pin "$PREFIX_SHA256" \
+  --dual-pending --replacement-approval replacement-approval.json \
+  --replacement-approval-pin "$REPLACEMENT_APPROVAL_SHA256" --out "$trial"
+
+# Independently review the request and save its printed Run SHA256.
+python3 rollback.py run-shared --record "$record" --receipt "$SOURCE_SHA256" \
+  --plan journal-new-station --trial "$trial" --run "$RUN_SHA256" \
+  --checkpoint "$checkpoint" --guest "$guest"
+
+# Recompute the exact requested plan with the separately saved result pin.
+python3 rollback.py check-shared --record "$record" --receipt "$SOURCE_SHA256" \
+  --plan journal-new-station --trial "$trial" --run "$RUN_SHA256" --result "$RESULT_SHA256"
+```
+
+The clean-station arm starts from the **same exact stopped full-replay
+checkpoint** as the resumed full arm. A non-clean connection on a discarded
+copy checks that the proposed replacement ID has **no existing durable
+session**; a clean connection alone could clear that session and is not an
+absence check. The measured arm restores the unchanged checkpoint before it
+uses the clean ID and never connects the old station. After the observation,
+a separate restarted clone checks the original station's exact preserved queue
+(initial station prefix plus full journal) without draining it in the measured
+arm. The original auditor must resume, receive the complete ordered prefix and
+journal for qualification, and its acknowledged queue must remain empty on
+restart. Missing proof, a used replacement ID, unknown/mixed facts or missing
+permission **STOP**. Closed measurements that fail an obligation **HOLD**.
+
+Broker exit 0 is not permission to deploy. Use [separately approved app
+readbacks](shared-app.md) bound to the same exact plan and backup to verify the
+replacement station's saved setting and the original auditor's saved history.
+Keep the old station's original state untouched. These host app tests are
+separate from the native QNX delivery recording; the result does not claim
+native app behavior, live fencing or an exactly-once guarantee.

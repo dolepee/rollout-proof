@@ -42,14 +42,31 @@ def context(args):
         # Only evidence() may supply this binding. Never import backup state
         # here or accept a separately supplied summary of its delivery result.
         checkpoint = task["checkpoint"]
-        need(facts["backup_sha256"] == checkpoint["sha256"] and row["station_resumed"] and row["audit_resumed"],
-             "owned checkpoint must preserve the approved backup and both original subscriptions")
+        dual_pending = task["schema"] == shared.DUAL_SCHEMA
+        replacement = dual_pending and task["plan"] == shared.REPLACEMENT
+        if dual_pending:
+            need(facts["backup_sha256"] == checkpoint["sha256"] and row["audit_resumed"] is True and
+                 row["station_resumed"] is (not replacement),
+                 "owned dual-pending checkpoint must preserve the approved backup and required subscriptions")
+        else:
+            need(facts["backup_sha256"] == checkpoint["sha256"] and row["station_resumed"] and row["audit_resumed"],
+                 "owned checkpoint must preserve the approved backup and both original subscriptions")
+        if replacement:
+            need(task["replacement_approval"] is not None and row["replacement_id_unused"] is True and
+                 row["replacement_probe_checkpoint_sha256"] == broker["checkpoint"] and
+                 pin(row["stopped_replacement_sha256"]) and row["old_station_pending"],
+                 "owned replacement readback needs separately approved identity and preserved old-session evidence")
         broker["owned_checkpoint"] = dict(
             schema=task["schema"], backup_sha256=checkpoint["sha256"],
             facts_sha256=digest(shared.canonical(checkpoint["facts"])),
             initial_queues=facts["initial_queues"])
-        if task["schema"] == shared.BACKLOG_SCHEMA:
+        if task["schema"] in (shared.BACKLOG_SCHEMA, shared.DUAL_SCHEMA):
             broker["owned_checkpoint"]["audit_prefix_sha256"] = task["audit_prefix"]["sha256"]
+        if replacement:
+            broker["owned_checkpoint"]["replacement"] = dict(
+                approval_sha256=task["replacement_approval"]["sha256"], original_id=task["station"]["client_id"],
+                new_id=broker["clients"]["station"], unused_on_checkpoint=broker["checkpoint"],
+                parked_queue=row["old_station_pending"], preserved_sha256=row["stopped_replacement_sha256"])
     return broker, row["errors"]
 
 
