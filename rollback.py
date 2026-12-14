@@ -113,6 +113,8 @@ def arguments():
             cmd.add_argument("--checkpoint", type=Path, help="stopped operator-owned QNX lab checkpoint")
             cmd.add_argument("--checkpoint-pin", help="separately approved checkpoint SHA256")
             cmd.add_argument("--checkpoint-facts", type=Path, help="separately declared lab scope and initial queues")
+            cmd.add_argument("--audit-prefix", type=Path, help="canonical independent ordered backlog for this approved backup")
+            cmd.add_argument("--audit-prefix-pin", help="separately approved audit-prefix SHA256")
         else:
             cmd.add_argument("--trial", type=Path, required=True)
             cmd.add_argument("--run", required=True, help="independently approved run SHA256")
