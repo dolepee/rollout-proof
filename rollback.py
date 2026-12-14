@@ -38,6 +38,14 @@ class GateParser(argparse.ArgumentParser):
 def arguments():
     parser = GateParser(description=__doc__)
     sub = parser.add_subparsers(dest="mode", required=True)
+    cmd = sub.add_parser("check-host-preflight", allow_abbrev=False,
+                         help="verify a pinned stock-host stopped-checkpoint decision offline")
+    for name in ("approval", "probe", "reference", "observation"):
+        cmd.add_argument("--" + name, type=Path, required=True)
+    for name in ("approval", "reference", "observation"):
+        cmd.add_argument("--" + name + "-pin", required=True, help="independently saved SHA256")
+    cmd.add_argument("--case", choices=("reference", "rewritten"), required=True)
+    cmd.add_argument("--json", action="store_true")
     for name, message in (("preflight", "check synthetic publisher inputs before boot"),
                           ("observe", "capture a real local MQTT client and broker acknowledgements"),
                           ("publish", "capture actual lab baseline and ordered acknowledgements")):
@@ -277,6 +285,9 @@ def report(args, contract, rows, selected):
 def main():
     args = arguments()
     try:
+        if args.mode == "check-host-preflight":
+            from recovery import host_preflight
+            return host_preflight.check(args)
         if args.mode == "inspect-shared-app":
             return inspection.run(args)
         if args.mode == "rehearse-shared-app":

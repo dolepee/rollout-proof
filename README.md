@@ -119,6 +119,9 @@ python3 verify-recovery-choices.py
 The in-place downgrade recovered **0/2** retained messages; the pre-upgrade backup started but recovered **1/2**; restarting the newer broker on the existing checkpoint recovered **2/2**. The tool verifies the original suite **and** a separate backup comparison; it does not run a new QNX guest. See [which evidence it checked](docs/recovery-choices.md).
 
 ## Point it at your own components
+A separate [stock-host checkpoint preflight](docs/host-preflight.md) can veto an incompatible
+application backup before spending time on a QNX rehearsal. It does not approve rollback or deployment.
+
 
 [Using Rollout Proof on your release](docs/using-rollout-proof.md) documents the
 manifest directives, the adapter contract (`<adapter> upgrade|rollback
