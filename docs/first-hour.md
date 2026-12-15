@@ -5,7 +5,7 @@ you can copy and change. Both exercises run on an isolated macOS or Linux host
 without a QNX SDK, VM, broker, network after acquisition, or paid account.
 Neither exercise authorizes a deployment.
 
-**Looking for the CatalogLab demo case?** [Verify the recorded dual-queue rehearsal](https://github.com/dolepee/rollout-proof/releases/tag/dual-queue-evidence-v1) with the release guide and its pinned checkout `aba4efc`. It is separate from the bundled exercise below and requires no QNX SDK to recheck.
+**Looking for the CatalogLab demo case?** Start with the [recorded dual-queue replay](../README.md#verify-cataloglab). It uses a separate release packet and a pinned checkout; the bundled exercise below does not reproduce the demo.
 
 ## 1. Check a recorded release, about five minutes
 

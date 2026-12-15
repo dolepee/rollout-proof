@@ -31,8 +31,8 @@ class InstallEntry(unittest.TestCase):
         return invoked([sys.executable, "-BS", str(source/TOOL), *map(str, args)], self.empty_cwd)
 
     def test_public_guides_start_with_same_executable_path(self):
-        readme = (ROOT/"README.md").read_text().split("## Start here:", 1)[1].split(
-            "## Check the returning worker", 1)[0]
+        readme = (ROOT/"README.md").read_text().split("### Run the first hour controls", 1)[1].split(
+            "**Direct evidence commands**", 1)[0]
         guide = (ROOT/"docs/first-hour.md").read_text().split("## 1.", 1)[1]
         expected = [["python3", "-BS", TOOL, "doctor"],
                     *[["python3", "-BS", TOOL, "start", "--case", case]
@@ -44,6 +44,29 @@ class InstallEntry(unittest.TestCase):
         for args, status in zip(expected, (0, 0, 2, 3)):
             result = invoked([sys.executable, *args[1:]], ROOT)
             self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+
+    def test_readme_leads_with_the_pinned_cataloglab_workflow(self):
+        readme = (ROOT/"README.md").read_text().split("## Start here:", 1)[1]
+        catalog, rest = readme.split("### Verify CatalogLab", 1)
+        self.assertNotRegex(catalog, r"(?m)^(?:```|~~~)sh$")
+        catalog = rest.split("### Run the first hour controls", 1)[0]
+        _, commands = re.findall(r"(?ms)^(```|~~~)sh\n(.*?)\n\1$", catalog)[0]
+        # Check shape without internet access; the public guide can be run verbatim.
+        result = subprocess.run(["bash", "-n"], input=commands, capture_output=True,
+                                text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        ordered = (
+            "/releases/download/dual-queue-evidence-v1",
+            'curl -fsSL',
+            "shasum -a 256 -c CATALOGLAB-SHA256SUMS.txt",
+            "--branch dual-queue-evidence-v1",
+            "python3 -BS verify-dual-queue.py --checkout ./rollout-proof",
+        )
+        positions = [commands.index(check) for check in ordered]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("`aba4efc`", catalog)
+        for expected in ("trial-a: 2", "trial-b: 2", "trial-c: 0", "app-1: 0 / app-2: 2"):
+            self.assertIn(expected, catalog)
 
     def test_installed_command_runs_with_prefix_only_path_and_no_git(self):
         # Include a quote in both the install directory and the source path.

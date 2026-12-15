@@ -8,26 +8,71 @@ Rollout Proof helps QNX release engineers rehearse a recovery before reconnectin
 
 ## Start here: run a check from this checkout
 
-**Looking for the CatalogLab demo case?** [Verify the recorded dual-queue rehearsal](https://github.com/dolepee/rollout-proof/releases/tag/dual-queue-evidence-v1) with the release guide and its pinned checkout `aba4efc`. It is separate from the bundled exercise below and requires no QNX SDK to recheck.
+| If you want to… | Start here |
+| --- | --- |
+| Reproduce the exact result shown in the demo | [Verify CatalogLab](#verify-cataloglab), offline after download |
+| Try a bundled pass, hold and stop on this checkout | [Run the first hour controls](#run-the-first-hour-controls), no download or SDK |
+| Inspect or rerun the QNX C workloads | [Verify the recorded suite](#verify-the-earlier-native-suite) or [build and boot it](#build-and-run-the-earlier-native-suite-in-qemu) with QNX SDP 8.0 |
 
-With a complete checkout and Python 3.10+, run this first from the source root.
-No QNX SDK, guest, network, or install is needed.
+### Verify CatalogLab
+
+Use a macOS or Linux terminal with Python 3.10+, Git, curl and shasum. Copy the whole block. It downloads the five [release assets](https://github.com/dolepee/rollout-proof/releases/tag/dual-queue-evidence-v1), checks their contents and runs the verifier in a new temporary folder without changing your checkout.
+
+~~~sh
+(
+  set -eu
+  lab="$(mktemp -d "${TMPDIR:-/tmp}/rollout-cataloglab.XXXXXXXX")"
+  cd "$lab"
+  release=https://github.com/dolepee/rollout-proof/releases/download/dual-queue-evidence-v1
+  for asset in cataloglab-dual-queue-evidence.zip cataloglab-dual-queue-pins.json \
+      verify-dual-queue.py CATALOGLAB-VERIFY.md CATALOGLAB-SHA256SUMS.txt; do
+    curl -fsSL --retry 2 "$release/$asset" -o "$asset"
+  done
+  shasum -a 256 -c CATALOGLAB-SHA256SUMS.txt
+  git clone --quiet -c advice.detachedHead=false --depth 1 --branch dual-queue-evidence-v1 \
+    https://github.com/dolepee/rollout-proof.git rollout-proof
+  python3 -BS verify-dual-queue.py --checkout ./rollout-proof
+  printf 'Verifier files: %s\n' "$lab"
+)
+~~~
+
+The final verifier command is offline. It requires the clean commit and tree pinned by the release guide (`aba4efc`), not current `main`. It does not start QNX or either application.
+
+| Output to look for | What happened in the lab |
+| --- | --- |
+| **trial-a: 2** | Full replay held. The original station received a stale setting first; the auditor received all four entries. |
+| **trial-b: 2** | Compact replay held. The same stale setting arrived first, and the auditor missed one entry. |
+| **trial-c: 0** | A separately approved unused station received only the current setting; the original auditor received all four entries. This qualifies only that broker delivery. |
+| **app-1: 0 / app-2: 2** | With an existing row plus four incoming entries, the first synthetic ledger reopened with five; the second reopened with four and held. |
+
+All three broker trials met the same four retained-state checks: three values and one required absence. The wrong plan, wrong pin and mixed receipts each stop with exit 3. The outer verifier exits 0 if all expected outcomes reproduce. It does not clear either original-station plan or authorize deployment.
+
+<details>
+<summary>See the real CatalogLab terminal output</summary>
+
+![The pinned CatalogLab verifier reports trial exits 2, 2 and 0, application exits 0 and 2, and three negative controls exiting 3](docs/images/cataloglab-host-verifier.png)
+
+The left side is an actual offline host terminal run. The reading key on the right is explanatory, not part of the CLI.
+
+</details>
+
+### What ran where
+
+- **CatalogLab:** Isolated QNX 8.0.0 x86-64 guests ran Mosquitto and recorded the broker exchanges. A host Python verifier rechecks the saved exchanges; separate synthetic host readbacks check what each app saved. Hashes bind the artifacts to the published packet, not to an external attestation.
+- **Native QNX checker:** In a separate [QNX run recorded on 28 November 2026](evidence/qnx-8.0.0-clean-checkout.txt#L105-L113), upgrading the worker first ended healthy. At the intermediate step the old watchdog ignored 16 of 18 heartbeats, restarted the worker and completed zero units. Upgrading the watchdog first completed a unit at every step. The [watchdog uses QNX timer pulses](src/heartbeat.c#L18-L30); the parcel example uses [native message passing](src/parcel_router.c#L16-L45). The checker is built with [qcc](build-qnx.sh#L5-L12) and [mkqnximage](build-image.sh#L128-L137) for QNX 8.0.0 in x86-64 QEMU. CatalogLab and the current host checks do not run that checker in a new guest.
+
+### Run the first hour controls
+
+From a complete checkout and Python 3.10+, run these separately. This is the bundled retired-setting exercise, not CatalogLab. No SDK, guest, network or install is needed.
 
 ~~~sh
 python3 -BS tools/rollout-proof-setup.py doctor
-~~~
-
-If your prerequisites pass, run the named controls individually:
-
-~~~sh
 python3 -BS tools/rollout-proof-setup.py start --case pass  # exit 0
 python3 -BS tools/rollout-proof-setup.py start --case hold  # exit 2
 python3 -BS tools/rollout-proof-setup.py start --case stop  # exit 3
 ~~~
 
-They recheck recordings. The HOLD is a measured failure; the STOP deliberately
-uses an invalid evidence pin. For a local command that runs from another
-directory, [install the optional host launcher](docs/first-hour.md#optional-install-the-local-host-command).
+HOLD is a measured failure. STOP uses a deliberately invalid pin. For a command that runs from another directory, [install the optional host launcher](docs/first-hour.md#optional-install-the-local-host-command).
 
 **Direct evidence commands** are still available:
 
@@ -36,20 +81,13 @@ python3 rollback.py example receipt --plan backup-positive  # HOLD, exit 2: the 
 python3 examples/shared/readbacks.py                       # exit 0: all three expected decisions reproduced
 ```
 
-The first command rechecks recorded deliveries from QNX 8. The second rechecks separate synthetic host application readbacks, including two expected holds. Neither command starts a guest or an application. To see the earlier QNX suite in your browser, [generate its standalone report](#verify-the-earlier-native-suite).
+The first command rechecks recorded QNX deliveries. The second rechecks separate synthetic host readbacks, including two expected holds. Neither starts a guest or an application.
 
-**Additional recorded evidence:** [Verify the pending-audit recovery bundle](https://github.com/dolepee/rollout-proof/releases/tag/pending-audit-evidence-v1) using its separately pinned checkout `fb8d54cca87c21e31e094dd8cbcd73a035eccebe`, not current main. This bundle pairs recorded native QNX deliveries with separate host replay of those deliveries.
+**Additional recorded evidence:** [Verify the RepairEast pending-audit bundle](https://github.com/dolepee/rollout-proof/releases/tag/pending-audit-evidence-v1) with its own pinned checkout `fb8d54cca87c21e31e094dd8cbcd73a035eccebe`, not current `main` or CatalogLab. It pairs recorded QNX deliveries with separate host replay.
 
-The host CLI (`python3 rollback.py`) uses **0** for success, **2** for a measured
-HOLD, and **3** when it cannot make a trustworthy decision. An invalid
-invocation also exits 3, with a separate message on stderr or a structured
-STOP on stdout when `--json` is requested. The native QNX `rollout-proof` binary
-has [its own exit codes and arguments](docs/using-rollout-proof.md).
+The host CLI returns **0** for success, **2** for a measured HOLD and **3** when it cannot make a trustworthy decision. An invalid invocation also exits 3, with a separate message on stderr or a structured STOP on stdout with `--json`. The native checker has [its own arguments and exit codes](docs/using-rollout-proof.md).
 
-Use the [first-hour guide](docs/first-hour.md) to check your setup, adapt a
-manifest and try an app readback. To run the same offline host tests configured
-for GitHub Actions, run `python3 -BS tools/rollout-proof-setup.py doctor --developer`
-and `python3 -BS scripts/run-host-tests.py`. They do not build or boot QNX.
+The [first hour guide](docs/first-hour.md) shows how to adapt a manifest and try an app readback. To run the same offline tests as GitHub Actions, run `python3 -BS tools/rollout-proof-setup.py doctor --developer` and `python3 -BS scripts/run-host-tests.py`. They do not build or boot QNX.
 
 ## Check the returning worker
 
@@ -192,6 +230,15 @@ This command checks the older capture, both recorded MQTT gate receipts, and the
 - **Live recovery.** The old writer accepted record 5. After the format change, the old reader rejected record 6. The same client recovered all eight IDs after a writer crash. The broken retry duplicated record 7.
 - **Watchdog.** The v1 watchdog restarted a v2 worker before it completed a unit. Watchdog-first upgrade and worker-first rollback both passed.
 - **Planner coverage.** Per direction, 84 of the 6,720 policy-eligible orders ran on QNX, including 68 swap audits. The remaining 6,636 orders were unexecuted. The upgrade order passed its own trial. Rollback was inconclusive because eligible orders were left untested. A false independence declaration produced two counterexamples and the checker withheld a recommendation.
+
+<details>
+<summary>See the generated report for the recorded QNX watchdog workload</summary>
+
+![The standalone report shows that upgrading the worker first blocked on units processed, while watchdog first verified](docs/images/watchdog-report-excerpt.png)
+
+This is the standalone report generated from the earlier native suite, not the CatalogLab visualization or a new guest run.
+
+</details>
 
 ## Build and run the earlier native suite in QEMU
 
