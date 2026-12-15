@@ -49,7 +49,8 @@ class Readback(unittest.TestCase):
 
     def cli(self, mode, *opt):
         return subprocess.run([sys.executable,"-BS", str(ROOT/"rollback.py"),mode,
-                               *map(str,PINS + list(opt)),"--json"],capture_output=True,text=True)
+                               *map(str,PINS + list(opt)),"--json"],
+                              stdin=subprocess.DEVNULL,capture_output=True,text=True,timeout=20)
 
     def test_readers_do_not_change_state_and_preserve_repeats_and_zeroes(self):
         self.sql("INSERT INTO manifest VALUES(2,'07'),(1,'04'),(3,'07')")
@@ -136,6 +137,18 @@ class Readback(unittest.TestCase):
         self.assertEqual(bad.returncode,3,bad.stdout)
         self.assertIn("approved snapshot",bad.stdout)
         self.assertFalse((self.path/"not-created").exists())
+
+    def test_manual_capture_eof_check_finishes_with_inherited_input_open(self):
+        reader, writer = os.pipe()
+        try:
+            result = subprocess.run(
+                [sys.executable, "-BS", __file__,
+                 "Readback.test_prepare_pins_independent_baseline_and_capture_aborts_without_receipt"],
+                stdin=reader, capture_output=True, text=True, timeout=10)
+        finally:
+            os.close(reader)
+            os.close(writer)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_wrong_adapter_stops_before_recording(self):
         flags = ["--readback-profile",self.spec,"--station-state",self.board,"--audit-state",self.db]
