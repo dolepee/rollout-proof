@@ -8,6 +8,8 @@ Rollout Proof helps QNX release engineers rehearse a recovery before reconnectin
 
 ## Start here: run a check from this checkout
 
+**Looking for the CatalogLab demo case?** [Verify the recorded dual-queue rehearsal](https://github.com/dolepee/rollout-proof/releases/tag/dual-queue-evidence-v1) with the release guide and its pinned checkout `aba4efc`. It is separate from the bundled exercise below and requires no QNX SDK to recheck.
+
 With a complete checkout and Python 3.10+, run this first from the source root.
 No QNX SDK, guest, network, or install is needed.
 
